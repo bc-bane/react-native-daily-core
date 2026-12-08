@@ -8,17 +8,22 @@ extension String: @retroactive Swift.Error {}
 
 private typealias Completion = (String?, String?) -> Void
 
-class DailyVideoHost: UIView {
+class DailyVideoHost: UIView, VideoViewDelegate {
   private let videoView = VideoView(frame: .zero)
   var clientId: Int = 0
   var participantId: String = ""
-  var videoSource: String = "camera"
+  var videoSource: String = "camera" {
+    didSet { applyFit() }
+  }
+  private var objectFit: String?
+  private var videoSize = CGSize.zero
 
   public override init(frame: CGRect) {
     super.init(frame: frame)
-    videoView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    backgroundColor = .black
     videoView.frame = bounds
     videoView.isUserInteractionEnabled = false
+    videoView.delegate = self
     isUserInteractionEnabled = false
     addSubview(videoView)
     DailyClientRegistry.shared.track(host: self)
@@ -66,13 +71,42 @@ class DailyVideoHost: UIView {
   }
 
   func setObjectFit(_ objectFit: String) {
-    videoView.videoScaleMode = objectFit == "contain" ? .fit : .fill
+    self.objectFit = objectFit
+    applyFit()
+  }
+
+  nonisolated func videoView(_ videoView: VideoView, didChangeVideoSize size: CGSize) {
+    DispatchQueue.main.async { [weak self] in
+      self?.videoSize = size
+      self?.setNeedsLayout()
+    }
+  }
+
+  private func applyFit() {
+    let entire = videoSource == "screenVideo" || objectFit == "contain"
+    videoView.videoScaleMode = entire ? .fit : .fill
+    setNeedsLayout()
   }
 
   public override func layoutSubviews() {
     super.layoutSubviews()
-    videoView.frame = bounds
     videoView.isUserInteractionEnabled = false
+    let entire = videoSource == "screenVideo" || objectFit == "contain"
+    guard entire, videoSize.width > 0, videoSize.height > 0, bounds.width > 0, bounds.height > 0 else {
+      videoView.frame = bounds
+      return
+    }
+    let frameAspect = videoSize.width / videoSize.height
+    let viewAspect = bounds.width / bounds.height
+    let size = frameAspect > viewAspect
+      ? CGSize(width: bounds.width, height: bounds.width / frameAspect)
+      : CGSize(width: bounds.height * frameAspect, height: bounds.height)
+    videoView.frame = CGRect(
+      x: bounds.midX - size.width / 2,
+      y: bounds.midY - size.height / 2,
+      width: size.width,
+      height: size.height
+    )
   }
 
   public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {

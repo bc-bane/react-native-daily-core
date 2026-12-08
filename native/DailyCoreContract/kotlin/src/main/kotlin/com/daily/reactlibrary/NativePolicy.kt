@@ -72,6 +72,23 @@ fun shouldReportTelecomFailure(
   return !alreadyReported
 }
 
+data class AudioRoute(val daily: String, val telecom: String)
+
+/**
+ * Playback route for DailyAudioManager and Telecom.
+ * CallClient.setAudioDevice treats the id as a microphone, and the SDK aborts
+ * the process when that capture stream cannot be opened.
+ */
+fun audioRoute(deviceId: String): AudioRoute? {
+  return when (deviceId.lowercase()) {
+    "speakerphone", "speaker" -> AudioRoute("SPEAKERPHONE", "speakerphone")
+    "earpiece" -> AudioRoute("EARPIECE", "earpiece")
+    "wired", "headset" -> AudioRoute("WIRED", "wired")
+    "bluetooth" -> AudioRoute("BLUETOOTH", "bluetooth")
+    else -> null
+  }
+}
+
 fun joinFailureReason(url: String?): String? {
   if (url == null) {
     return "A room URL is required"
@@ -121,6 +138,27 @@ enum class ScreenShareStartDecision {
   Failed,
   MissingCapture,
   Start,
+}
+
+data class Letterbox(val width: Int, val height: Int)
+
+/** Screen share is the whole display. Cover would crop it to the view. */
+fun showsEntireFrame(videoSource: String, objectFit: String?): Boolean {
+  return videoSource == "screenVideo" || objectFit == "contain"
+}
+
+/** Largest size that keeps the whole frame inside the view. */
+fun letterbox(frameWidth: Int, frameHeight: Int, viewWidth: Int, viewHeight: Int): Letterbox? {
+  if (frameWidth <= 0 || frameHeight <= 0 || viewWidth <= 0 || viewHeight <= 0) {
+    return null
+  }
+  val frameAspect = frameWidth.toFloat() / frameHeight.toFloat()
+  val viewAspect = viewWidth.toFloat() / viewHeight.toFloat()
+  return if (frameAspect > viewAspect) {
+    Letterbox(viewWidth, (viewWidth / frameAspect).toInt().coerceAtLeast(1))
+  } else {
+    Letterbox((viewHeight * frameAspect).toInt().coerceAtLeast(1), viewHeight)
+  }
 }
 
 fun decideScreenShareStart(ok: Boolean, hasPending: Boolean, hasCapture: Boolean): ScreenShareStartDecision {

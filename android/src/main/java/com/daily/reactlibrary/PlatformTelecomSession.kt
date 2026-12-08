@@ -40,6 +40,7 @@ internal object PlatformTelecomSession {
   private var callbacks: Callbacks? = null
   private var executor: Executor? = null
   private var ended = false
+  private var session = 0
 
   fun hasControl(): Boolean = control != null
 
@@ -53,6 +54,7 @@ internal object PlatformTelecomSession {
   ) {
     this.callbacks = callbacks
     ended = false
+    val current = ++session
     val telecom = context.getSystemService(TelecomManager::class.java)
     val exec = context.mainExecutor
     executor = exec
@@ -83,16 +85,23 @@ internal object PlatformTelecomSession {
       exec,
       object : OutcomeReceiver<CallControl, CallException> {
         override fun onResult(result: CallControl) {
+          if (current != session) {
+            result.disconnect(DisconnectCause(DisconnectCause.LOCAL), exec, ignore())
+            return
+          }
           control = result
           callbacks.onAdded(incoming)
         }
 
         override fun onError(error: CallException) {
+          if (current != session) {
+            return
+          }
           control = null
           callbacks.onAddFailed(error.message ?: "Could not add the system call")
         }
       },
-      handshakes(),
+      handshakes(current),
       events(),
     )
   }
@@ -158,23 +167,24 @@ internal object PlatformTelecomSession {
 
   fun disconnect(code: Int) {
     val current = control ?: run {
-      finish()
+      finish(session)
       return
     }
     val exec = executor ?: run {
-      finish()
+      finish(session)
       return
     }
+    val currentSession = session
     current.disconnect(
       DisconnectCause(transactionalDisconnectCode(code)),
       exec,
       object : OutcomeReceiver<Void, CallException> {
         override fun onResult(result: Void?) {
-          finish()
+          finish(currentSession)
         }
 
         override fun onError(error: CallException) {
-          finish()
+          finish(currentSession)
         }
       },
     )
@@ -187,8 +197,8 @@ internal object PlatformTelecomSession {
     requestMuted(!micEnabled)
   }
 
-  private fun finish() {
-    if (ended) {
+  private fun finish(expected: Int) {
+    if (expected != session || ended) {
       return
     }
     ended = true
@@ -199,7 +209,7 @@ internal object PlatformTelecomSession {
     listener?.onEnded()
   }
 
-  private fun handshakes(): CallControlCallback {
+  private fun handshakes(current: Int): CallControlCallback {
     return object : CallControlCallback {
       override fun onAnswer(videoState: Int, wasCompleted: Consumer<Boolean>) {
         wasCompleted.accept(true)
@@ -208,8 +218,11 @@ internal object PlatformTelecomSession {
 
       override fun onDisconnect(cause: DisconnectCause, wasCompleted: Consumer<Boolean>) {
         wasCompleted.accept(true)
+        if (current != session) {
+          return
+        }
         callbacks?.onDisconnected()
-        finish()
+        finish(current)
       }
 
       override fun onSetActive(wasCompleted: Consumer<Boolean>) {

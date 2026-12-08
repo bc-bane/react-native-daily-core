@@ -16,6 +16,11 @@ import androidx.core.app.Person
 class TelecomCallService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
+  override fun onCreate() {
+    super.onCreate()
+    instance = this
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_ANSWER) {
       SystemCallCenter.answer()
@@ -25,27 +30,58 @@ class TelecomCallService : Service() {
       if (SystemCallCenter.pendingIncoming && !SystemCallCenter.wasAnswered()) {
         SystemCallCenter.decline()
       } else {
-        SystemCallCenter.requestLocalEnd()
+        SystemCallCenter.hangUpFromUi()
       }
+      dropForeground()
       return START_NOT_STICKY
     }
+    promote()
+    SystemCallCenter.onServiceForegrounded()
+    return START_NOT_STICKY
+  }
+
+  /** Phone-call plus camera and microphone while those devices are open.
+   *  A phone-call service alone loses the camera when the app is backgrounded. */
+  fun promote() {
     val notification = notification()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val (camera, microphone) = DailyClientRegistry.captureEnabled()
       val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-        ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
+        systemCallForegroundTypeMask(camera, microphone)
       } else {
         0
       }
-      if (type == 0) {
-        startForeground(NOTIFICATION_ID, notification)
-      } else {
-        startForeground(NOTIFICATION_ID, notification, type)
+      try {
+        if (type == 0) {
+          startForeground(NOTIFICATION_ID, notification)
+        } else {
+          startForeground(NOTIFICATION_ID, notification, type)
+        }
+      } catch (error: Exception) {
+        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
       }
     } else {
       startForeground(NOTIFICATION_ID, notification)
     }
-    SystemCallCenter.onServiceForegrounded()
-    return START_NOT_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    SystemCallCenter.hangUpFromUi()
+    dropForeground()
+    super.onTaskRemoved(rootIntent)
+  }
+
+  override fun onDestroy() {
+    if (instance === this) {
+      instance = null
+    }
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    super.onDestroy()
+  }
+
+  private fun dropForeground() {
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
   }
 
   private fun notification(): Notification {
@@ -96,6 +132,11 @@ class TelecomCallService : Service() {
     private const val NOTIFICATION_ID = 42
     const val ACTION_END = "com.daily.reactlibrary.END_SYSTEM_CALL"
     const val ACTION_ANSWER = "com.daily.reactlibrary.ANSWER_SYSTEM_CALL"
+    private var instance: TelecomCallService? = null
+
+    fun updateForeground() {
+      instance?.promote()
+    }
 
     fun stop(context: Context) {
       context.stopService(Intent(context, TelecomCallService::class.java))

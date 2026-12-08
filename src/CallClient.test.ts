@@ -375,6 +375,24 @@ describe('CallClient cache', () => {
     });
   });
 
+  test('a resolved screen-share denial rejects with screenShareDenied', async () => {
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'startScreenShare') {
+        return JSON.stringify({
+          dailyNativeError: true,
+          code: 'screenShareDenied',
+          message: 'Screen share permission was not granted',
+        });
+      }
+      return '{}';
+    });
+    const call = await createCall();
+    await expect(call.startScreenShare()).rejects.toMatchObject({
+      code: 'screenShareDenied',
+      message: 'Screen share permission was not granted',
+    });
+  });
+
   test('a denied screen share rejects with screenShareDenied', async () => {
     native.perform.mockImplementation(async (_id: number, action: string) => {
       if (action === 'startScreenShare') {

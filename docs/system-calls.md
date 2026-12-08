@@ -205,7 +205,7 @@ These are system actions. Your buttons should read the hooks so they match.
 
 Mute changes `useInputs`. Hold changes `usePublishing` and does not turn the camera light off by itself; it stops sending. If you also want the light off during hold, the system action will not do that. Leaving the capture running lets resume republish without reopening the camera.
 
-On Android, `setAudioDevice` during a system call also requests the matching Telecom endpoint, and a Telecom endpoint change calls `setAudioDevice`. Use those four ids if you show your own route picker during a system call. Other ids still go to the Daily SDK and will not move the Telecom route. On iOS, CallKit owns the route UI; `setAudioDevice` still selects the Daily audio device.
+On Android, `setAudioDevice` selects the playback route and, during a system call, requests the matching Telecom endpoint. A Telecom endpoint change calls `setAudioDevice`. The accepted ids are `speakerphone`, `earpiece`, `bluetooth`, and `wired`, plus the matching ids from `availableDevices().speaker` (`SPEAKERPHONE`, `EARPIECE`, `BLUETOOTH`, `WIRED`). Any other id is rejected. On iOS, CallKit owns the route UI; `setAudioDevice` still selects the Daily audio device.
 
 The iOS audio session is `playAndRecord` with `allowBluetooth` and `allowBluetoothA2DP`, in `videoChat` or `voiceChat` from `hasVideo`. Do not reconfigure `AVAudioSession` while a system call is up. CallKit expects to own activation. A second library that sets the category in the background will fight the call.
 

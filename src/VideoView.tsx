@@ -18,7 +18,7 @@ export function VideoView({
   participantId,
   videoSource = 'camera',
   mirror = false,
-  objectFit = 'cover',
+  objectFit = videoSource === 'screenVideo' ? 'contain' : 'cover',
   style,
 }: VideoViewProps): React.ReactElement {
   return (

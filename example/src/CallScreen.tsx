@@ -403,8 +403,8 @@ function useAudioLevels(client: CallClient, active: boolean): {[id: string]: num
       return undefined;
     }
     let cancelled = false;
-    void client.startLocalAudioLevelObserver(200);
-    void client.startRemoteParticipantsAudioLevelObserver(200);
+    void client.startLocalAudioLevelObserver(200).catch(() => undefined);
+    void client.startRemoteParticipantsAudioLevelObserver(200).catch(() => undefined);
     const id = setInterval(() => {
       if (cancelled) {
         return;
@@ -419,8 +419,8 @@ function useAudioLevels(client: CallClient, active: boolean): {[id: string]: num
     return () => {
       cancelled = true;
       clearInterval(id);
-      void client.stopLocalAudioLevelObserver();
-      void client.stopRemoteParticipantsAudioLevelObserver();
+      void client.stopLocalAudioLevelObserver().catch(() => undefined);
+      void client.stopRemoteParticipantsAudioLevelObserver().catch(() => undefined);
     };
   }, [active, client]);
   return levels;

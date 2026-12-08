@@ -40,6 +40,18 @@ class NativePolicyTest {
   }
 
   @Test
+  fun audioRouteUsesPlaybackNamesNotMicrophoneIds() {
+    assertEquals(AudioRoute("SPEAKERPHONE", "speakerphone"), audioRoute("speakerphone"))
+    assertEquals(AudioRoute("SPEAKERPHONE", "speakerphone"), audioRoute("speaker"))
+    assertEquals(AudioRoute("SPEAKERPHONE", "speakerphone"), audioRoute("SPEAKERPHONE"))
+    assertEquals(AudioRoute("EARPIECE", "earpiece"), audioRoute("earpiece"))
+    assertEquals(AudioRoute("WIRED", "wired"), audioRoute("wired"))
+    assertEquals(AudioRoute("WIRED", "wired"), audioRoute("headset"))
+    assertEquals(AudioRoute("BLUETOOTH", "bluetooth"), audioRoute("BLUETOOTH"))
+    assertNull(audioRoute("Built-in Microphone"))
+  }
+
+  @Test
   fun transactionalDisconnectKeepsTheCodesTelecomAccepts() {
     assertEquals(2, transactionalDisconnectCode(2))
     assertEquals(3, transactionalDisconnectCode(3))
@@ -127,6 +139,27 @@ class NativePolicyTest {
     assertTrue(screenShareCancelApplies(7, null))
     assertTrue(screenShareCancelApplies(7, 7))
     assertFalse(screenShareCancelApplies(7, 8))
+  }
+
+  @Test
+  fun screenShareIsShownInFullEvenWhenTheTileAsksToCover() {
+    assertTrue(showsEntireFrame("screenVideo", "cover"))
+    assertTrue(showsEntireFrame("screenVideo", null))
+    assertTrue(showsEntireFrame("camera", "contain"))
+    assertFalse(showsEntireFrame("camera", "cover"))
+    assertFalse(showsEntireFrame("camera", null))
+  }
+
+  @Test
+  fun letterboxKeepsALandscapeShareInsideAPortraitTile() {
+    val wide = letterbox(2732, 2048, 1080, 2400)
+    assertEquals(1080, wide?.width)
+    assertTrue((wide?.height ?: 0) < 2400)
+    assertTrue((wide?.height ?: 0) > 700)
+    val tall = letterbox(1000, 3000, 1080, 2400)
+    assertEquals(2400, tall?.height)
+    assertTrue((tall?.width ?: 0) < 1080)
+    assertNull(letterbox(0, 2048, 1080, 2400))
   }
 
   @Test

@@ -101,8 +101,17 @@ public class DailyScreenShareForegroundService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        foregroundActive = false;
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         foregroundActive = false;
+        stopForeground(STOP_FOREGROUND_REMOVE);
         super.onDestroy();
     }
 

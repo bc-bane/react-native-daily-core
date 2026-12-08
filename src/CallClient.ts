@@ -640,7 +640,12 @@ export class CallClient {
       if (this.destroyed || generation !== this.performGeneration) {
         throw new DailyCallError('released', 'CallClient has been released');
       }
-      return json ? JSON.parse(json) : {};
+      const parsed = json ? JSON.parse(json) : {};
+      const failure = nativeFailure(parsed);
+      if (failure) {
+        throw failure;
+      }
+      return parsed;
     } catch (caught) {
       throw toDailyCallError(caught);
     }
@@ -813,6 +818,23 @@ export class CallClient {
       }
     }
   }
+}
+
+/**
+ * Android screen-share failures are resolved, not rejected. Rejecting from
+ * the activity-result thread makes Nitro rethrow the Java exception on the
+ * JS thread, which is the native red screen.
+ */
+function nativeFailure(parsed: unknown): DailyCallError | null {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.dailyNativeError !== true || typeof record.code !== 'string') {
+    return null;
+  }
+  const message = typeof record.message === 'string' ? record.message : record.code;
+  return new DailyCallError(record.code, message);
 }
 
 export type {SystemCallJoinOptions};

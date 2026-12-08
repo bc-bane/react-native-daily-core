@@ -63,7 +63,17 @@ class HybridDailyCallClientBridge : HybridDailyCallClientBridgeSpec() {
         }
         val outcome = classifyScreenShareError(error)
         val code = screenShareErrorCode(outcome) ?: "screenShareFailed"
-        promise.reject(IllegalStateException(wireError(code, error)))
+        // Declining the system dialog runs on the activity-result thread.
+        // promise.reject wraps the throwable in a JniException, and Nitro
+        // rethrows that same throwable on the JS thread, which is the red
+        // screen. Resolve an error envelope instead. CallClient throws it.
+        promise.resolve(
+          JSONObject()
+            .put("dailyNativeError", true)
+            .put("code", code)
+            .put("message", error)
+            .toString(),
+        )
       }
       return promise
     }

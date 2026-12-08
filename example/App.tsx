@@ -16,6 +16,28 @@ export default function App(): React.ReactElement {
   );
 }
 
+let appClient: Promise<CallClient> | null = null;
+
+function loadClient(): Promise<CallClient> {
+  if (!appClient) {
+    appClient = CallClient.create({
+      systemCall: {
+        displayName: 'Daily Example',
+        supportsVideo: true,
+        includesCallsInRecents: true,
+      },
+      notification: {
+        title: 'Daily Example',
+        text: "You're in a call. Tap to return.",
+      },
+    }).catch(error => {
+      appClient = null;
+      throw error;
+    });
+  }
+  return appClient;
+}
+
 function CallApp(): React.ReactElement {
   const [call, setCall] = useState<CallClient | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
@@ -32,25 +54,13 @@ function CallApp(): React.ReactElement {
 
   useEffect(() => {
     let active = true;
-    let client: CallClient | null = null;
-    void CallClient.create({
-      systemCall: {
-        displayName: 'Daily Example',
-        supportsVideo: true,
-        includesCallsInRecents: true,
-      },
-      notification: {
-        title: 'Daily Example',
-        text: "You're in a call. Tap to return.",
-      },
-    })
+    // Folding and leaving the app can recreate the activity. Releasing here
+    // dropped the call and rejected the in-flight audio observers.
+    void loadClient()
       .then(created => {
-        if (!active) {
-          created.release();
-          return;
+        if (active) {
+          setCall(created);
         }
-        client = created;
-        setCall(created);
       })
       .catch(caught => {
         if (active) {
@@ -59,7 +69,6 @@ function CallApp(): React.ReactElement {
       });
     return () => {
       active = false;
-      client?.release();
     };
   }, []);
 

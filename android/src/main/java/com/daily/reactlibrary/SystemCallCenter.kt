@@ -24,6 +24,7 @@ object SystemCallCenter {
   private var setupInProgress = false
   private var active = false
   private var endingLocally = false
+  private var localHangup = false
   private var applyingEndpoint = false
   private var applyingMute = false
   private var lastDevice: String? = null
@@ -35,6 +36,7 @@ object SystemCallCenter {
   private var answered = false
   private var callLaunched = false
   private var platformAttempted = false
+  private var callGeneration = 0
   private val failureReported = AtomicBoolean(false)
   private var desiredMicEnabled: Boolean? = null
   private var hold = HoldLatch()
@@ -90,11 +92,27 @@ object SystemCallCenter {
       return
     }
     hold = HoldLatch()
+    // A late Telecom callback must not leave the room the next join enters.
+    localHangup = true
     disconnect(DisconnectCause.ERROR)
+    // Daily already failed. Drop the latch now so the next join is not blocked
+    // while Telecom finishes disconnecting.
+    val context = DailyRuntime.applicationContextOrNull()
+    if (context != null) {
+      releaseCall(context)
+    } else {
+      active = false
+      setupInProgress = false
+      callLaunched = false
+    }
   }
 
   fun decline() {
-    disconnect(DisconnectCause.REJECTED)
+    localHangup = true
+    if (hasLiveControl()) {
+      disconnect(DisconnectCause.REJECTED)
+    }
+    DailyRuntime.applicationContextOrNull()?.let { releaseCall(it) }
   }
 
   fun answer() {
@@ -119,12 +137,34 @@ object SystemCallCenter {
   fun wasAnswered(): Boolean = answered
 
   fun requestLocalEnd() {
-    val tracked = control != null || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl())
-    if (!tracked || endingLocally) {
-      return
+    endSystemCall(leaveRoom = false)
+  }
+
+  /** Notification Hang Up and swiping the app away. Leave the room too. */
+  fun hangUpFromUi() {
+    endSystemCall(leaveRoom = true)
+  }
+
+  private fun endSystemCall(leaveRoom: Boolean) {
+    val waiting = ready
+    ready = null
+    // Survives releaseCall so a late Telecom callback does not leave the room twice.
+    localHangup = true
+    if (hasLiveControl()) {
+      endingLocally = true
+      disconnect(DisconnectCause.LOCAL)
     }
-    endingLocally = true
-    disconnect(DisconnectCause.LOCAL)
+    DailyRuntime.applicationContextOrNull()?.let { releaseCall(it) }
+    waiting?.invoke(false, wireError("systemCallEnded", "Call ended"))
+    if (leaveRoom && waiting == null) {
+      val clientId = DailyClientRegistry.existingClientId() ?: return
+      DailyClientRegistry.perform(clientId, "leave", JSONObject()) { _, _ -> }
+    }
+  }
+
+  private fun hasLiveControl(): Boolean {
+    return control != null ||
+      (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl())
   }
 
   fun pushAudioDevice(deviceId: String) {
@@ -190,9 +230,11 @@ object SystemCallCenter {
       fail(wireError("systemCallDisabled", "Application context is not ready"))
       return
     }
+    callGeneration += 1
     setupInProgress = true
     failureReported.set(false)
     platformAttempted = false
+    localHangup = false
     val intent = Intent(context, TelecomCallService::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       context.startForegroundService(intent)
@@ -227,6 +269,7 @@ object SystemCallCenter {
   }
 
   private fun platformCallbacks(context: android.content.Context): PlatformTelecomSession.Callbacks {
+    val started = callGeneration
     return object : PlatformTelecomSession.Callbacks {
       override fun onAdded(incoming: Boolean) {
         PlatformTelecomSession.syncDesiredMute(desiredMicEnabled)
@@ -255,7 +298,7 @@ object SystemCallCenter {
       }
 
       override fun onDisconnected() {
-        onDisconnected(DisconnectCause(DisconnectCause.REMOTE))
+        onDisconnected(DisconnectCause(DisconnectCause.REMOTE), started)
       }
 
       override fun onSetActive() {
@@ -286,7 +329,7 @@ object SystemCallCenter {
       }
 
       override fun onEnded() {
-        releaseCall(context)
+        releaseCall(context, started)
       }
     }
   }
@@ -312,6 +355,7 @@ object SystemCallCenter {
   private fun startJetpackCall(context: android.content.Context) {
     ensureRegistered()
     val manager = callsManager ?: return
+    val started = callGeneration
     val attributes = CallAttributesCompat(
       pendingHandle,
       callAddress(pendingHandle),
@@ -324,7 +368,7 @@ object SystemCallCenter {
         manager.addCall(
           attributes,
           onAnswer = { joinAnsweredCall() },
-          onDisconnect = { cause -> onDisconnected(cause) },
+          onDisconnect = { cause -> onDisconnected(cause, started) },
           onSetActive = { onActive() },
           onSetInactive = { onInactive() },
         ) {
@@ -376,7 +420,7 @@ object SystemCallCenter {
       } catch (error: Exception) {
         fail(wireError("callNotPermitted", error.message ?: "Could not add the system call"))
       } finally {
-        releaseCall(context)
+        releaseCall(context, started)
       }
     }
   }
@@ -389,7 +433,10 @@ object SystemCallCenter {
     }
   }
 
-  private fun releaseCall(context: android.content.Context) {
+  private fun releaseCall(context: android.content.Context, expected: Int = callGeneration) {
+    if (expected != callGeneration) {
+      return
+    }
     control = null
     active = false
     setupInProgress = false
@@ -400,6 +447,7 @@ object SystemCallCenter {
     failureReported.set(false)
     desiredMicEnabled = null
     hold = HoldLatch()
+    DailyScreenShareForegroundService.stop(context)
     TelecomCallService.stop(context)
   }
 
@@ -421,11 +469,16 @@ object SystemCallCenter {
     }
   }
 
-  private fun onDisconnected(cause: DisconnectCause) {
+  private fun onDisconnected(cause: DisconnectCause, expected: Int = callGeneration) {
+    if (expected != callGeneration) {
+      return
+    }
     val waiting = ready
     ready = null
     waiting?.invoke(false, wireError("systemCallEnded", "Call ended"))
-    if (!endingLocally) {
+    val hangup = localHangup
+    localHangup = false
+    if (!hangup) {
       val clientId = DailyClientRegistry.existingClientId() ?: return
       DailyClientRegistry.perform(clientId, "leave", JSONObject()) { _, _ -> }
     }
@@ -448,27 +501,51 @@ object SystemCallCenter {
   }
 
   private fun disconnect(code: Int) {
+    val cause = transactionalDisconnectCode(code)
+    val started = callGeneration
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl()) {
-      PlatformTelecomSession.disconnect(code)
+      PlatformTelecomSession.disconnect(cause)
       return
     }
     val current = control ?: run {
-      active = false
-      setupInProgress = false
+      if (started == callGeneration) {
+        active = false
+        setupInProgress = false
+      }
       return
     }
     scope.launch {
-      current.disconnect(DisconnectCause(code))
+      try {
+        current.disconnect(DisconnectCause(cause))
+      } catch (error: Exception) {
+        releaseCallIfCurrent(started)
+      }
     }
   }
 
+  private fun releaseCallIfCurrent(expected: Int) {
+    val context = DailyRuntime.applicationContextOrNull() ?: run {
+      if (expected == callGeneration) {
+        active = false
+        setupInProgress = false
+      }
+      return
+    }
+    releaseCall(context, expected)
+  }
+
   private fun fail(error: String) {
-    setupInProgress = false
-    active = false
     val waiting = ready
     ready = null
+    val context = DailyRuntime.applicationContextOrNull()
+    if (context != null) {
+      releaseCall(context)
+    } else {
+      setupInProgress = false
+      active = false
+      callLaunched = false
+    }
     waiting?.invoke(false, error)
-    DailyRuntime.applicationContextOrNull()?.let { TelecomCallService.stop(it) }
   }
 
   private fun ensureRegistered() {

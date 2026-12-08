@@ -264,6 +264,7 @@ internal object DailyClientRegistry {
 
   private fun destroyOnMain(clientId: Int) {
     cancelPendingScreenShare(clientId)
+    DailyRuntime.applicationContextOrNull()?.let { DailyScreenShareForegroundService.stop(it) }
     clients.remove(clientId)?.client?.release()
     scheduleRefreshAll()
     syncOngoingCall()
@@ -457,10 +458,26 @@ internal object DailyClientRegistry {
     }
   }
 
+  fun captureEnabled(): Pair<Boolean, Boolean> {
+    var camera = false
+    var microphone = false
+    clients.values.forEach { box ->
+      try {
+        val inputs = box.client.inputs()
+        camera = camera || inputs.camera.isEnabled
+        microphone = microphone || inputs.microphone.isEnabled
+      } catch (error: Exception) {
+        // A client released mid-update no longer has a capture to declare.
+      }
+    }
+    return camera to microphone
+  }
+
   fun syncOngoingCall() {
     val context = DailyRuntime.applicationContextOrNull() ?: return
     if (SystemCallCenter.isActive()) {
       DailyOngoingMeetingForegroundService.stop(context)
+      TelecomCallService.updateForeground()
       return
     }
     val joined = clients.values.filter { it.client.callState() == CallState.joined }
@@ -531,14 +548,18 @@ private class ClientBox(
       "setCameraZoom" -> client.setCameraZoom(payload.getDouble("ratio")) { finish(it.error?.msg, callback) }
       "setAudioDevice" -> {
         val deviceId = payload.getString("deviceId")
-        SystemCallCenter.pushAudioDevice(deviceId)
-        client.setAudioDevice(deviceId) {
-          val error = it.error?.msg
-          if (error != null) {
-            callback(null, error)
-          } else {
-            emit("audioDeviceUpdated", JSONObject().put("deviceId", deviceId))
+        val route = audioRoute(deviceId)
+        if (route == null) {
+          callback(null, wireError("invalidRequest", "Unknown audio device $deviceId"))
+        } else {
+          try {
+            val active = selectPlaybackRoute(route.daily)
+            SystemCallCenter.pushAudioDevice(route.telecom)
+            emit("audioDeviceUpdated", JSONObject().put("deviceId", active))
             callback(snapshot(), null)
+          } catch (error: Exception) {
+            val failure = (error as? java.lang.reflect.InvocationTargetException)?.targetException ?: error
+            callback(null, wireError("daily", failure.message ?: "Could not set the audio device"))
           }
         }
       }
@@ -959,10 +980,12 @@ private class ClientBox(
 
   override fun onInputsUpdated(inputSettings: InputSettings) {
     emit("inputsUpdated", inputsJson(inputSettings))
+    DailyClientRegistry.syncOngoingCall()
   }
 
   override fun onPublishingUpdated(publishingSettings: PublishingSettings) {
     emit("publishingUpdated", publishingJson(publishingSettings))
+    DailyClientRegistry.syncOngoingCall()
   }
 
   override fun onAvailableDevicesUpdated(availableDevices: AvailableDevices) {
@@ -2094,6 +2117,20 @@ private fun compositionParam(value: Any?): CompositionParamValue? = when (value)
   is String -> CompositionParamValue.String(value)
   is Number -> CompositionParamValue.Number(value.toDouble())
   else -> null
+}
+
+/**
+ * CallClient.setAudioDevice opens a microphone MediaStream for the id.
+ * A playback route such as "earpiece" fails that open and the SDK aborts.
+ * The playback manager is on Daily's internal shared context, so reach it by name.
+ */
+private fun selectPlaybackRoute(dailyDevice: String): String {
+  val context = Class.forName("co.daily.context.CallClientSharedContext")
+  val shared = context.getField("INSTANCE").get(null)
+  val manager = context.getMethod("getAudioManager").invoke(shared)
+    ?: throw IllegalStateException("Audio route is not ready")
+  manager.javaClass.getMethod("setAudioDevice", String::class.java).invoke(manager, dailyDevice)
+  return manager.javaClass.getMethod("getAudioDevice").invoke(manager) as String
 }
 
 private fun devicesJson(devices: AvailableDevices): JSONObject {

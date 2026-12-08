@@ -14,7 +14,7 @@ export function dailyMessage(raw: string): string {
     return 'Transcription is not turned on for this room.';
   }
   const leaf = text.match(/([A-Za-z][A-Za-z0-9]+)\)*$/);
-  if (leaf && leaf[1] !== text.trim()) {
+  if (leaf && leaf[1] !== text.trim() && /[A-Z]/.test(leaf[1])) {
     return leaf[1].replace(/([a-z])([A-Z])/g, '$1 $2');
   }
   return text;
