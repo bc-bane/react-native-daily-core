@@ -8,13 +8,23 @@
     "newArchEnabled": true,
     "ios": {
       "bundleIdentifier": "com.dailyexample",
-      "supportsTablet": true
+      "supportsTablet": true,
+      "appleTeamId": "Put your team id here",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Daily Example loads its JavaScript from the Metro development server on your local network."
+      }
     },
     "android": {
       "package": "com.dailyexample"
     },
     "plugins": [
-      ["react-native-daily-core", {"enableScreenShare": true, "enableSystemCall": true}],
+      [
+        "react-native-daily-core",
+        {
+          "enableScreenShare": true,
+          "enableSystemCall": true
+        }
+      ],
       "expo-asset",
       "expo-font"
     ],
