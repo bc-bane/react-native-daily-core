@@ -1,10 +1,12 @@
 import React, {useEffect, useState} from 'react';
-import {PermissionsAndroid, Platform, StyleSheet, Text} from 'react-native';
+import {PermissionsAndroid, Platform, StatusBar, StyleSheet, Text, View} from 'react-native';
 import {SafeAreaProvider, SafeAreaView} from 'react-native-safe-area-context';
 import {CallClient, useCallState} from 'react-native-daily-core';
 import preset from './daily.env.json';
 import {CallScreen} from './src/CallScreen';
-import {Lobby} from './src/Lobby';
+import {errorText} from './src/format';
+import {Lobby, type ReceivePreset} from './src/Lobby';
+import {paper} from './src/theme';
 
 export default function App(): React.ReactElement {
   return (
@@ -22,6 +24,7 @@ function CallApp(): React.ReactElement {
   const [name, setName] = useState('Guest');
   const [cameraOn, setCameraOn] = useState(true);
   const [microphoneOn, setMicrophoneOn] = useState(true);
+  const [receive, setReceive] = useState<ReceivePreset>('auto');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const status = useCallState(call);
@@ -51,7 +54,7 @@ function CallApp(): React.ReactElement {
       })
       .catch(caught => {
         if (active) {
-          setInitError(caught instanceof Error ? caught.message : String(caught));
+          setInitError(errorText(caught));
         }
       });
     return () => {
@@ -81,10 +84,15 @@ function CallApp(): React.ReactElement {
       await ensurePermissions();
       await call.setUserName(name.trim() || 'Guest');
       const roomUrl = url.trim();
+      const bitrate = receive === 'saver' ? 400_000 : receive === 'hd' ? 2_500_000 : undefined;
       await call.join({
         url: roomUrl,
         token: token.trim() || undefined,
-        clientSettings: {camera: cameraOn, microphone: microphoneOn},
+        clientSettings: {
+          camera: cameraOn,
+          microphone: microphoneOn,
+          ...(bitrate ? {connection: {initialReceiveBitrate: bitrate}} : {}),
+        },
         systemCall: {
           handle: roomHandle(roomUrl),
           handleType: 'generic',
@@ -92,7 +100,7 @@ function CallApp(): React.ReactElement {
         },
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(errorText(caught));
     } finally {
       setBusy(false);
     }
@@ -105,24 +113,16 @@ function CallApp(): React.ReactElement {
     try {
       await call.leave();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(errorText(caught));
     }
   }
 
   if (initError) {
-    return (
-      <SafeAreaView style={styles.center}>
-        <Text style={styles.error}>{initError}</Text>
-      </SafeAreaView>
-    );
+    return <Boot label={initError} error />;
   }
 
   if (!call) {
-    return (
-      <SafeAreaView style={styles.center}>
-        <Text>Starting CallClient…</Text>
-      </SafeAreaView>
-    );
+    return <Boot label="Starting…" />;
   }
 
   if (inCall) {
@@ -130,21 +130,37 @@ function CallApp(): React.ReactElement {
   }
 
   return (
-    <Lobby
-      url={url}
-      token={token}
-      name={name}
-      cameraOn={cameraOn}
-      microphoneOn={microphoneOn}
-      busy={busy}
-      error={error}
-      onChangeUrl={setUrl}
-      onChangeToken={setToken}
-      onChangeName={setName}
-      onChangeCamera={setCameraOn}
-      onChangeMicrophone={setMicrophoneOn}
-      onJoin={() => void join()}
-    />
+    <>
+      <StatusBar barStyle="dark-content" />
+      <Lobby
+        client={call}
+        url={url}
+        token={token}
+        name={name}
+        cameraOn={cameraOn}
+        microphoneOn={microphoneOn}
+        receive={receive}
+        busy={busy}
+        error={error}
+        onChangeUrl={setUrl}
+        onChangeToken={setToken}
+        onChangeName={setName}
+        onChangeCamera={setCameraOn}
+        onChangeMicrophone={setMicrophoneOn}
+        onChangeReceive={setReceive}
+        onJoin={() => void join()}
+      />
+    </>
+  );
+}
+
+function Boot({label, error}: {label: string; error?: boolean}): React.ReactElement {
+  return (
+    <SafeAreaView style={styles.boot}>
+      <StatusBar barStyle="dark-content" />
+      <View style={styles.bootMark} />
+      <Text style={[styles.bootLabel, error && styles.bootError]}>{label}</Text>
+    </SafeAreaView>
   );
 }
 
@@ -154,6 +170,15 @@ function roomHandle(roomUrl: string): string {
 }
 
 const styles = StyleSheet.create({
-  center: {flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24},
-  error: {color: '#b42318'},
+  boot: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+    padding: 28,
+    backgroundColor: paper.background,
+  },
+  bootMark: {width: 48, height: 48, borderRadius: 16, backgroundColor: paper.inset},
+  bootLabel: {color: paper.ink, fontSize: 16, textAlign: 'center'},
+  bootError: {color: paper.danger},
 });

@@ -1,121 +1,44 @@
 import React, {useState} from 'react';
-import {Pressable, StyleSheet, Text, TextInput, View} from 'react-native';
-import {Sheet} from './Sheet';
-import {call} from './theme';
+import type {CallClient} from 'react-native-daily-core';
+import {CloudPane, type CloudActivity} from './CloudPane';
+import {MediaPane} from './MediaPane';
+import {Segmented, Sheet} from './ui';
 
 export function MoreSheet({
+  client,
   visible,
-  recording,
-  transcribing,
-  streaming,
-  status,
-  owner,
-  selectedName,
-  subscribed,
+  activity,
   onClose,
-  onToggleRecording,
-  onToggleTranscription,
-  onStartLiveStream,
-  onStopLiveStream,
-  onMuteSelected,
-  onEjectSelected,
-  onToggleSubscription,
+  onError,
 }: {
+  client: CallClient;
   visible: boolean;
-  recording: boolean;
-  transcribing: boolean;
-  streaming: boolean;
-  status: string | null;
-  owner: boolean;
-  selectedName: string | null;
-  subscribed: boolean;
+  activity: CloudActivity;
   onClose: () => void;
-  onToggleRecording: () => void;
-  onToggleTranscription: () => void;
-  onStartLiveStream: (rtmpUrl: string) => void;
-  onStopLiveStream: () => void;
-  onMuteSelected: () => void;
-  onEjectSelected: () => void;
-  onToggleSubscription: () => void;
+  onError: (message: string) => void;
 }): React.ReactElement {
-  const [rtmpUrl, setRtmpUrl] = useState('');
+  const [page, setPage] = useState<'media' | 'cloud'>('media');
   return (
-    <Sheet title="More" visible={visible} onClose={onClose}>
-      <Action label={recording ? 'Stop recording' : 'Start recording'} onPress={onToggleRecording} />
-      <Action label={transcribing ? 'Stop transcription' : 'Start transcription'} onPress={onToggleTranscription} />
-      {status ? <Text style={styles.status}>{status}</Text> : null}
-      <Text style={styles.label}>Live stream</Text>
-      <TextInput
-        value={rtmpUrl}
-        onChangeText={setRtmpUrl}
-        autoCapitalize="none"
-        placeholder="rtmp://..."
-        placeholderTextColor={call.muted}
-        style={styles.input}
-      />
-      <Action
-        label={streaming ? 'Stop live stream' : 'Start live stream'}
-        onPress={() => (streaming ? onStopLiveStream() : onStartLiveStream(rtmpUrl.trim()))}
-      />
-      {owner ? (
-        <View style={styles.block}>
-          <Text style={styles.label}>
-            {selectedName ? `Selected: ${selectedName}` : 'Tap a remote tile to select them'}
-          </Text>
-          <Action label="Mute microphone" onPress={onMuteSelected} disabled={!selectedName} />
-          <Action
-            label={subscribed ? 'Unsubscribe' : 'Subscribe'}
-            onPress={onToggleSubscription}
-            disabled={!selectedName}
-          />
-          <Action label="Remove from call" onPress={onEjectSelected} disabled={!selectedName} danger />
-        </View>
-      ) : null}
+    <Sheet
+      title={page === 'media' ? 'Audio and video' : 'Recording and extras'}
+      visible={visible}
+      onClose={onClose}
+      scroll
+      header={
+        <Segmented
+          value={page}
+          onChange={setPage}
+          options={[
+            {value: 'media', label: 'Media'},
+            {value: 'cloud', label: 'Cloud'},
+          ]}
+        />
+      }>
+      {page === 'media' ? (
+        <MediaPane client={client} onError={onError} />
+      ) : (
+        <CloudPane client={client} visible={visible} activity={activity} onError={onError} />
+      )}
     </Sheet>
   );
 }
-
-function Action({
-  label,
-  onPress,
-  disabled,
-  danger,
-}: {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  danger?: boolean;
-}): React.ReactElement {
-  return (
-    <Pressable
-      accessibilityRole="button"
-      disabled={disabled}
-      onPress={onPress}
-      style={[styles.action, danger && styles.danger, disabled && styles.disabled]}>
-      <Text style={styles.actionLabel}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const styles = StyleSheet.create({
-  label: {color: call.text, fontWeight: '600'},
-  status: {color: call.text},
-  input: {
-    color: call.text,
-    borderWidth: 1,
-    borderColor: call.line,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  block: {gap: 10},
-  action: {
-    backgroundColor: '#2c3646',
-    borderRadius: 12,
-    paddingVertical: 12,
-    alignItems: 'center',
-  },
-  danger: {backgroundColor: call.danger},
-  disabled: {opacity: 0.4},
-  actionLabel: {color: '#fff', fontWeight: '700'},
-});

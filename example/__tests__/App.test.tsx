@@ -1,6 +1,22 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 
+jest.mock('@expo/vector-icons', () => {
+  const React = require('react');
+  const {Text} = require('react-native');
+  return {
+    Ionicons: ({name}: {name?: string}) => React.createElement(Text, null, name ?? ''),
+  };
+});
+
+jest.mock('react-native-nitro-modules', () => ({
+  NitroModules: {
+    createHybridObject: () => ({
+      pushFrame: () => undefined,
+    }),
+  },
+}));
+
 jest.mock('react-native-safe-area-context', () => {
   const React = require('react');
   const {View} = require('react-native');

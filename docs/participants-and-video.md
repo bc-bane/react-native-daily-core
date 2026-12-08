@@ -98,7 +98,7 @@ Pick the source from media state:
 | --- | --- | --- | --- |
 | `client` | `CallClient` | required | The client that joined the room. |
 | `participantId` | `string` | required | `participant.id`. |
-| `videoSource` | `'camera' \| 'screenVideo'` | `'camera'` | Which track. |
+| `videoSource` | `'camera' \| 'screenVideo' \| string` | `'camera'` | `camera`, `screenVideo`, or the name passed to `addCustomVideoTrack`. |
 | `mirror` | `boolean` | `false` | Horizontal mirror, for a local front-camera preview. |
 | `objectFit` | `'cover' \| 'contain'` | `'cover'` | `cover` crops to the view. `contain` letterboxes. |
 | `style` | `StyleProp<ViewStyle>` | — | The native view fills this layout. |
@@ -107,20 +107,20 @@ The view refreshes when that participant’s media changes inside the SDK. After
 
 ## Active speaker layout
 
-`useActiveSpeaker(call)` is the participant Daily selected, or `null` when nobody is dominating. A common layout, and the one the example uses:
+`useActiveSpeaker(call)` is the participant Daily selected, or `null` when nobody is dominating. A common layout:
 
 1. Prefer the active speaker among remotes.
 2. Otherwise the first remote.
 3. Otherwise the local participant, so a solo call still has a preview.
-
-When there are three or more people, the rest go in a horizontal strip. Re-render from the hook. You do not reassign tracks.
 
 ```tsx
 const speaker = useActiveSpeaker(call);
 const featured = remotes.find(person => person.id === speaker?.id) ?? remotes[0] ?? local;
 ```
 
-The active speaker can be the local participant. The example still prefers a remote for the large tile, which keeps your own preview in the picture-in-picture. Either policy is fine; pick one and keep the local preview visible somewhere, because people look for their own camera when they toggle it.
+The example follows that order, and it puts a remote screen share ahead of the active speaker. Tapping a tile pins that person. With one other person, your camera stays a picture-in-picture. With more, the rest go in a horizontal strip. A gallery layout gives everyone an equal tile. Re-render from the hook. You do not reassign tracks.
+
+The active speaker can be the local participant. Prefer a remote for the large tile unless the viewer pinned someone, and keep the local camera visible somewhere. People look for their own camera when they toggle it.
 
 ## Picture-in-picture inside the app
 

@@ -1,6 +1,6 @@
 # Building a call
 
-A Daily call screen is a lobby, a joined stage, and a client that outlives both. This guide walks that structure with the pieces the iOS, Android, and Flutter quickstarts use, in the shape this package expects. The `example/` app is the same structure with chat, devices, cloud controls, and system calls added.
+A Daily call screen is a lobby, a joined stage, and a client that outlives both. This guide walks that structure with the pieces the iOS, Android, and Flutter quickstarts use, in the shape this package expects. The `example/` app is that structure as a full meeting UI: speaker and gallery layouts, screen share, chat, devices, publishing, cloud controls, and system calls.
 
 ## Own the client above the screen
 

@@ -290,7 +290,7 @@ useEffect(() => {
 }, [call]);
 ```
 
-Compare before `setState`. A fresh object every tick re-renders the whole stage even when nobody moved. The example’s animation-frame loop does the same comparison. Stop the observers when you leave the screen so a backgrounded lobby is not still sampling.
+Compare before `setState`. A fresh object every tick re-renders the whole stage even when nobody moved. The example samples on a timer and does the same comparison. Stop the observers when you leave the screen so a backgrounded lobby is not still sampling.
 
 Use levels for meters and borders. Use `activeSpeaker()` for who is featured. Levels of `0` are normal for a muted microphone and for silence.
 

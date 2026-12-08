@@ -61,7 +61,7 @@ async function followSpeaker(call: CallClient, nextId: string | null, previousId
 
 **Audio-only listener.** On each `participantJoined`, set that id’s camera and screen video to `unsubscribed` and leave the microphone subscribed. Do this for remote ids. The local participant’s subscription object is not how you mute yourself; use inputs.
 
-**Selected tile.** The example lets a person tap a remote tile and toggle that camera. Read `media.camera.subscribed` and flip it:
+**One person.** The example’s people list hides or shows that person’s camera, and can lower the quality you download. Read `media.camera.subscribed` and flip it:
 
 ```ts
 const subscribed = participant.media?.camera.subscribed !== 'unsubscribed';
