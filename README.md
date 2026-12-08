@@ -41,7 +41,7 @@ Daily ships [iOS and Android SDKs on a shared Rust core](https://www.daily.co/bl
 
 - The media path is the native SDK. There is no `MediaStreamTrack` to attach, and audio never crosses the bridge as PCM.
 - SDK updates, including the current libwebrtc build and Android 16 KB page-size alignment, arrive with the native pods.
-- iOS publishing features that exist only in the native SDK, such as [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), are selected with `updatePublishing` (`preferredCodec: 'h265'` and `allowAdaptiveLayers: true`).
+- The camera publishes VP8 with Daily Adaptive Bitrate by default. `updatePublishing` changes the codec, the opening bitrate, or that cap. iOS can publish a single H.265 stream with `preferredCodec: 'h265'`. The iOS Adaptive HEVC encodings mode (H.265 plus an H.264 fallback) stays on the SDK default.
 - Install does not pull in `@daily-co/react-native-webrtc`, a background timer, or a random-bytes polyfill.
 
 [Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the long version of this choice: media path, install, system calls, and a pros/cons chart against the `daily-js` client. Apps moving off that package should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.42.0 mobile SDKs do not expose (dial-out, waiting rooms, custom track injection) are listed in [docs/native-api.md](docs/native-api.md).

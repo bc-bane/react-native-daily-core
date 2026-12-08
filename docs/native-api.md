@@ -36,6 +36,8 @@ These are absent from the 0.42.0 iOS and Android `CallClient`. Where Daily offer
 - `updateLiveStream` layout changes. Stop and start the stream to change destinations.
 - Adding or removing a raw RTMP URL on a stream that is already running. Add and remove take preconfigured endpoint names. RTMP URLs belong on `startLiveStream`.
 
+`updatePublishing` covers codec, Adaptive Bitrate, start bitrate, and the adaptive cap. The encodings ladder and `maxQuality` stay on the SDK default. That includes the iOS `adaptiveHEVC` encodings mode, which publishes H.265 together with an H.264 fallback. `preferredCodec: 'h265'` is the single-encoding path. [Media](media.md#what-the-camera-sends) explains which of the wrapped fields to set.
+
 Custom audio and video track sources stay out of this package. The native SDKs can accept them. This API does not take a raw WebRTC track, because the bridge does not expose `MediaStreamTrack`.
 
 Daily Prebuilt, `daily-js` iframes, and `Daily.createCallObject` are a different product. [MIGRATION.md](../MIGRATION.md) maps that API onto this one.

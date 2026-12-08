@@ -110,9 +110,9 @@ await call.setUserName('Ada');
 
 `facingMode` is `user` or `environment`.
 
-`sendSettings` is `{ allowAdaptiveLayers?, preferredCodec?, startBitrate?, adaptiveLayerMaxBitrate? }`. `preferredCodec` is `vp8`, `vp9`, `h264`, or `h265`. `h265` is iOS. `null` on `preferredCodec` or `adaptiveLayerMaxBitrate` clears that field. `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` report `allowAdaptiveLayers`, `preferredCodec`, `startBitrate`, and `adaptiveLayerMaxBitrate`.
+`sendSettings` is `{ allowAdaptiveLayers?, preferredCodec?, startBitrate?, adaptiveLayerMaxBitrate? }`. `preferredCodec` is `vp8`, `vp9`, `h264`, or `h265`. `h265` is iOS and rejects on Android with `unsupportedCodec`. `null` on `preferredCodec` or `adaptiveLayerMaxBitrate` clears that field. `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` report the four fields. Which value to pick, and what the defaults already do, is in [Media](media.md#what-the-camera-sends).
 
-`clientSettings.connection.initialReceiveBitrate` is bits per second, from 30000 to 4294967295.
+`clientSettings.connection.initialReceiveBitrate` is bits per second, from 30000 to 4294967295, default 1000000. When to set it is in [What you download](media.md#what-you-download).
 
 | Getter | Event |
 | --- | --- |

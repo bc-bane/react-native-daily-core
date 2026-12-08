@@ -75,48 +75,94 @@ Hold on a [system call](system-calls.md) sets both camera and microphone publish
 
 `publishing().screenVideo.isPublishing` becomes true once a screen share is actually sending. Pair it with `local.media.screenVideo.state === 'playable'` if the control should reflect that remote participants can receive it.
 
-`updatePublishing` is the settings object the SDKs use when the codec or the bitrate changes. Omitted keys stay as they are. `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` are the values the SDK is using after the next `publishingUpdated`.
+## What the camera sends
+
+Leave `updatePublishing` unset for a normal call. The SDK then publishes VP8, starts the encoder at 1 Mbps, and runs [Daily Adaptive Bitrate](https://docs.daily.co/docs/guides/architecture-and-monitoring/adaptive-bitrate) on the camera. That has been the native default since Daily 0.38. In a two-person call one layer is sent, and when the network can take it that layer rises to about 2 Mbps at 720p. When a third participant joins, the SDK returns to the static simulcast ladder until the room is two people again. Screen share stays on its own encodings. Adaptive Bitrate applies to VP8 camera video.
+
+Call `updatePublishing` when you need a different codec, a different opening bitrate, or a ceiling on that ramp. Omitted keys stay as they are. `null` on `preferredCodec` or `adaptiveLayerMaxBitrate` clears a value you set earlier. Once `updatePublishing` resolves, `publishing().camera.sendSettings` is what the SDK is using. `publishing().screenVideo.sendSettings` is the same shape for the share. A system-call hold uses `setIsPublishing` and leaves the codec and bitrate in place.
+
+The encodings ladder (`maxQuality` and the per-layer encodings) stays on the SDK default. That includes the iOS `adaptiveHEVC` mode, which publishes H.265 together with an H.264 fallback. `preferredCodec: 'h265'` is a single H.265 encoding, which is a different choice.
+
+### Codec
+
+| Choose | When |
+| --- | --- |
+| `vp8` | The default, and the one to keep. Recordings, RTMP, Adaptive Bitrate, and every Daily client already handle it. |
+| `h264` | Someone in the room, or a pipeline after the room, expects H.264. iOS and Android both publish it. |
+| `vp9` | You are trying the experimental codec. It is used when you set it and the SFU offers it. iOS sends one SVC encoding, so the SFU can still forward a lower spatial layer. Android sends one full-resolution encoding. Recording and RTMP do not carry VP9, and Adaptive Bitrate stays off for it. |
+| `h265` | The publishers are on iOS and a single H.265 stream is what you want. Android rejects it with `unsupportedCodec`. Receivers need an H.265 decoder. This is one encoding, with no H.264 fallback beside it. |
+
+A mixed iOS and Android app should stay on `vp8` unless the iOS build is the only one publishing H.265:
 
 ```ts
+import {Platform} from 'react-native';
+
 await call.updatePublishing({
   camera: {
     sendSettings: {
-      preferredCodec: 'h265',
-      allowAdaptiveLayers: true,
-      startBitrate: 800_000,
-      adaptiveLayerMaxBitrate: 1_200_000,
+      preferredCodec: Platform.OS === 'ios' ? 'h265' : 'vp8',
     },
   },
 });
 ```
 
-| Field | Meaning |
-| --- | --- |
-| `preferredCodec` | `vp8`, `vp9`, `h264`, or `h265`. `h265` is the iOS codec, including [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/) when `allowAdaptiveLayers` is true. Android accepts `vp8`, `vp9`, and `h264`, and rejects `h265` with `unsupportedCodec`. `null` clears a codec chosen earlier. |
-| `allowAdaptiveLayers` | Lets the SDK adapt the layers it publishes. |
-| `startBitrate` | Bits per second the encoder starts at, before bandwidth estimation moves it. At least 1000. The SDK default is 1000000. |
-| `adaptiveLayerMaxBitrate` | Cap, in bits per second, on how far adaptive bitrate can ramp. A cap never goes below 200000. `null` removes a cap set earlier. |
+### Adaptive Bitrate
 
-`vp9` is used when the SFU offers it. Recordings and RTMP streams do not carry VP9. The encoding ladder and `maxQuality` stay on the SDK defaults.
+Leave `allowAdaptiveLayers` unset and the camera keeps adapting. Set it to `false` when you want the static simulcast ladder instead (the same result as `enable_adaptive_simulcast: false` on the room, which applies to every client).
 
-`setIsPublishing` remains the boolean shorthand for camera and microphone. A system-call hold uses that shorthand, so it pauses sending and leaves the codec and bitrate in place.
-
-## Initial state on join
-
-`join({ clientSettings: { camera, microphone } })` sets the input state as part of joining. Leaving a key out leaves the SDK default, which also depends on the room and the token (`initialCameraEnabled` and `initialMicrophoneEnabled` on `callConfigFor`).
-
-`clientSettings.connection.initialReceiveBitrate` is the download bandwidth, in bits per second, that the SFU starts from. The SDK accepts 30000 through 4294967295 and defaults to 1000000. It applies on join and again when the call reconnects. Set the name first if the lobby collected one:
+`adaptiveLayerMaxBitrate` is the ceiling for that camera layer, in bits per second. A cap never goes below 200000. The uncapped ramp is about 2 Mbps at 720p, so a cap is how you leave headroom for other media or stay inside a known upload budget. `null` removes a cap.
 
 ```ts
-await call.setUserName('Ada');
+await call.updatePublishing({
+  camera: {sendSettings: {adaptiveLayerMaxBitrate: 1_500_000}},
+});
+
+// Later, let it ramp again.
+await call.updatePublishing({
+  camera: {sendSettings: {adaptiveLayerMaxBitrate: null}},
+});
+```
+
+### Where the encoder starts
+
+`startBitrate` is the opening rate, in bits per second, before bandwidth estimation moves it. The default is 1000000. The minimum is 1000. It applies to the camera and to screen video.
+
+Raise it when the first seconds are on a fast network and 1 Mbps looks soft before the estimate climbs. Lower it when that opening burst congests a small link. A picture that settles after a couple of seconds does not need this field.
+
+```ts
+await call.updatePublishing({
+  camera: {sendSettings: {startBitrate: 2_000_000}},
+});
+```
+
+## What you download
+
+`clientSettings.connection.initialReceiveBitrate` is your expected download, in bits per second. The SFU starts its estimate of what it can send you from this number, and that same number is the first target bitrate other participants are given for video they send you. The default is 1000000. The SDK accepts 30000 through 4294967295. The value is applied on join and again when the call reconnects.
+
+Leave it at the default for a 1:1 or a small meeting. Set it when you know the download budget, such as a gallery on a constrained network. Above the real link, the opening seconds overshoot and stall. Below it, incoming video stays soft until the estimate climbs.
+
+```ts
 await call.join({
   url,
   token,
   clientSettings: {
     camera: true,
     microphone: false,
-    connection: {initialReceiveBitrate: 500_000},
+    connection: {initialReceiveBitrate: 2_500_000},
   },
+});
+```
+
+## Initial state on join
+
+`join({ clientSettings: { camera, microphone } })` sets the input state as part of joining. Leaving a key out leaves the SDK default, which also depends on the room and the token (`initialCameraEnabled` and `initialMicrophoneEnabled` on `callConfigFor`). The receive bitrate in that same object is covered in [What you download](#what-you-download). Set the name first if the lobby collected one:
+
+```ts
+await call.setUserName('Ada');
+await call.join({
+  url,
+  token,
+  clientSettings: {camera: true, microphone: false},
 });
 ```
 

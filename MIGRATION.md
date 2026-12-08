@@ -212,7 +212,7 @@ These events are gone because the feature is gone: `loading`, `loaded`, `load-at
 | `localAudio()` / `localVideo()` | `inputs().microphone.isEnabled` / `inputs().camera.isEnabled` |
 | `localScreenVideo()` / `localScreenAudio()` | `inputs().screenVideo` and `publishing().screenVideo` |
 | `updateInputSettings` | `setInputsEnabled` or `updateInputs` |
-| `updateSendSettings` / `getSendSettings` | `updatePublishing` / `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings`. `setIsPublishing` is the camera and microphone on/off shorthand. |
+| `updateSendSettings` / `getSendSettings` | `updatePublishing` / `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` for codec, Adaptive Bitrate, start bitrate, and the adaptive cap. The encodings ladder, including iOS `adaptiveHEVC`, stays on the SDK default. `setIsPublishing` is the camera and microphone on/off shorthand. Which value to pick is in [Media](docs/media.md#what-the-camera-sends). |
 | `updateReceiveSettings` / `getReceiveSettings` | `setSubscriptionState(participantId, {camera: 'unsubscribed'})` |
 | `setSubscribeToTracksAutomatically` | removed. Set each participant with `setSubscriptionState` or `setSubscriptionProfile`. |
 | `startScreenShare` / `stopScreenShare` | same names. `updateScreenShare` is removed. |

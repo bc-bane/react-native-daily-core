@@ -9,7 +9,7 @@
 | [Installation](installation.md) | Adding the package, permissions, screen share, or the system-call build flag |
 | [Building a call](building-a-call.md) | Writing the lobby and the in-call screen |
 | [Participants and video](participants-and-video.md) | Rendering tiles, placeholders, and screen video |
-| [Media](media.md) | Muting, flipping the camera, picking a speaker, drawing a level meter |
+| [Media](media.md) | Muting, choosing a codec or bitrate, flipping the camera, picking a speaker, drawing a level meter |
 | [Subscriptions](subscriptions.md) | Saving bandwidth, hiding a tile’s video, or moderating |
 | [Screen share](screen-share.md) | Shipping ReplayKit or Android media projection |
 | [Messages and cloud](messages-and-cloud.md) | Adding chat, recording, RTMP, or captions |
