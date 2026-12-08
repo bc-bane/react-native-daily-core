@@ -1,6 +1,6 @@
 # DailyExample
 
-Expo SDK 58 app for trying `react-native-daily-core`. Node 22.13 or newer.
+Expo SDK 58 app for trying `react-native-daily-core`. Node 22.13 or newer. The library guides are in [../docs/README.md](../docs/README.md). This app enables screen share and system calls, and its join reports the room to CallKit or Core-Telecom.
 
 ```bash
 npm install

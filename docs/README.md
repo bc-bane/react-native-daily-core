@@ -1,0 +1,21 @@
+# Documentation
+
+`react-native-daily-core` is a React Native binding to Daily’s iOS and Android `CallClient`. Start with [Concepts](concepts.md) if the current README felt like a function list. Start with [System calls](system-calls.md) if you are wiring CallKit or the Android system call UI.
+
+| Guide | Read it when you are… |
+| --- | --- |
+| [Concepts](concepts.md) | Learning the model shared with daily-client-ios, daily-client-android, and daily-flutter |
+| [Installation](installation.md) | Adding the package, permissions, screen share, or the system-call build flag |
+| [Building a call](building-a-call.md) | Writing the lobby and the in-call screen |
+| [Participants and video](participants-and-video.md) | Rendering tiles, placeholders, and screen video |
+| [Media](media.md) | Muting, flipping the camera, picking a speaker, drawing a level meter |
+| [Subscriptions](subscriptions.md) | Saving bandwidth, hiding a tile’s video, or moderating |
+| [Screen share](screen-share.md) | Shipping ReplayKit or Android media projection |
+| [Messages and cloud](messages-and-cloud.md) | Adding chat, recording, RTMP, or captions |
+| [React](react.md) | Choosing hooks, events, or a timer |
+| [System calls](system-calls.md) | Making a Daily room appear as a phone call |
+| [Errors](errors.md) | Handling a rejected promise or the `error` event |
+| [Reference](reference.md) | Looking up a signature |
+| [Native API](native-api.md) | Checking whether a Daily feature exists in this package |
+
+[MIGRATION.md](../MIGRATION.md) maps `@daily-co/react-native-daily-js` onto this API. The `example/` app is the manual test client and uses system calls, screen share, chat, and cloud controls together.

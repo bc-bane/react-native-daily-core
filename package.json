@@ -22,6 +22,7 @@
     "react-native.config.js",
     "app.plugin.js",
     "scripts",
+    "docs",
     "MIGRATION.md",
     "README.md",
     "LICENSE"

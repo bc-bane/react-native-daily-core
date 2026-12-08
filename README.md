@@ -1,241 +1,208 @@
 # react-native-daily-core
 
-A React Native `CallClient` for Daily, implemented on the official iOS and Android SDKs. It is a separate library from [`@daily-co/react-native-daily-js`](https://github.com/daily-co/react-native-daily-js), which wraps `daily-js`. This package does not import `daily-js` or `react-native-webrtc`.
+A React Native [CallClient](docs/concepts.md) for [Daily](https://www.daily.co/), built on the official iOS and Android SDKs. Video renders in the SDK’s native view. Audio plays inside the SDK. The JavaScript layer keeps a cache of call state and sends commands across [Nitro Modules](https://nitro.margelo.com/).
 
-The API follows [daily-client-ios](https://reference-ios.daily.co/documentation/daily/callclient), [daily-client-android](https://reference-android.daily.co/daily-android/co.daily/-call-client/index.html), and `daily-flutter`.
+This package does not import [`daily-js`](https://docs.daily.co/reference/daily-js) or `react-native-webrtc`. It is a separate library from [`@daily-co/react-native-daily-js`](https://github.com/daily-co/react-native-daily-js). Web apps stay on `daily-js`.
 
-Install it in a React Native app that already has `ios/` and `android/` projects. Native bindings use [Nitro Modules](https://nitro.margelo.com/), which this package depends on. Requires React Native 0.82 or newer with the New Architecture enabled.
+The call model matches [daily-client-ios](https://docs.daily.co/docs/ios), [daily-client-android](https://docs.daily.co/docs/android), and [daily-flutter](https://docs.daily.co/docs/flutter): one client, explicit join and leave, participants with media state, and three separate controls for capture, sending, and receiving. React hooks sit on top of that cache. [System calls](docs/system-calls.md) are additional: they put the Daily room into the iOS Phone UI (CallKit) or the Android system call UI (Core-Telecom).
 
-## Why this library exists
+```tsx
+import {CallClient, VideoView, useParticipants} from 'react-native-daily-core';
 
-[`@daily-co/react-native-daily-js`](https://github.com/daily-co/react-native-daily-js) runs Daily’s JavaScript client and a pinned [`react-native-webrtc`](https://github.com/react-native-webrtc/react-native-webrtc) fork inside React Native. That works, but it is not the same stack Daily ships for native mobile. Daily built [iOS and Android SDKs on a shared Rust core](https://www.daily.co/blog/introducing-dailys-native-mobile-libraries/) (`daily-core`) so call logic stays consistent and new features land on every platform together—see [How and why Daily is using Rust](https://www.daily.co/blog/how-and-why-daily-is-using-rust-for-our-webrtc-api-platform/) for why they moved away from “load `daily-js` in a WebView or JS runtime” as the mobile story.
+const call = await CallClient.create();
+await call.join({
+  url: 'https://your-team.daily.co/hello',
+  clientSettings: {camera: true, microphone: true},
+});
 
-**react-native-daily-core** is a thin React Native layer on those official SDKs (`CallClient`, native `VideoView`). You get the same API shape as Swift, Kotlin, and Flutter, without bundling the call-machine JavaScript or WebRTC polyfills.
+function Stage({call}: {call: CallClient}) {
+  const {all} = useParticipants(call);
+  return (
+    <>
+      {Object.values(all).map(participant => (
+        <VideoView
+          key={participant.id}
+          client={call}
+          participantId={participant.id}
+          mirror={participant.info.isLocal}
+          style={{flex: 1}}
+        />
+      ))}
+    </>
+  );
+}
+```
 
-In practice that means:
+`leave()` drops the room and keeps the client. `release()` destroys the native instance. Call `release()` from the effect that created the client.
 
-- **Native media path** — Video renders in the SDK’s `VideoView`; audio plays inside the SDK. Less work on the JS thread and no `MediaStreamTrack` plumbing through the bridge.
-- **Same releases as mobile SDKs** — You depend on `Daily` / `co.daily:client` (currently 0.40.0), including current libwebrtc, Android [16 KB page-size](https://developer.android.com/guide/practices/page-sizes)–aligned binaries, and fixes that apply to native clients first.
-- **iOS-only capabilities** — Features such as [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/) (hardware H.265 plus H.264 fallback for cross-platform calls) live in the native iOS SDK, not in `daily-js`. This package is the path to use that stack from React Native when you expose the native publishing APIs you need.
-- **Simpler install** — No `@daily-co/react-native-webrtc`, background timer, or get-random-values peers. Android screen share is `startScreenShare()`. iOS screen share is one setup command, then the same call.
+## Why this stack
 
-Web apps should keep using [`daily-js`](https://docs.daily.co/reference/daily-js). Use this library when your React Native app should behave like a Daily native mobile client. For API differences from the old wrapper, see [MIGRATION.md](MIGRATION.md).
+Daily ships [iOS and Android SDKs on a shared Rust core](https://www.daily.co/blog/introducing-dailys-native-mobile-libraries/) so call behavior stays aligned across mobile. This library is the React Native binding for that core (`co.daily:client` and the `Daily` CocoaPod, both 0.40.0).
 
-## Requirements
+- The media path is the native SDK. There is no `MediaStreamTrack` to attach, and audio never crosses the bridge as PCM.
+- SDK updates, including the current libwebrtc build and Android 16 KB page-size alignment, arrive with the native pods.
+- iOS publishing features that exist only in the native SDK, such as [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), are on this path.
+- Install does not pull in `@daily-co/react-native-webrtc`, a background timer, or a random-bytes polyfill.
 
-- Node >= 22.13 (see `.nvmrc`)
-- React Native >= 0.82 with New Architecture enabled
-- `react-native-nitro-modules` 0.37.1 (installed with this package)
-- iOS deployment target >= 16.4
-- Android `minSdkVersion` >= 24
-- Android Gradle Plugin 8.5.1 or newer and NDK r28 or newer when you compile native code
-- `co.daily:client` 0.40.0 (pulled in by this package) and the `Daily` 0.40.0 CocoaPod
+Apps moving off `@daily-co/react-native-daily-js` should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.40.0 mobile SDKs do not expose (dial-out, waiting rooms, custom track injection) are listed in [docs/native-api.md](docs/native-api.md).
 
-## Installation
+## How a call is put together
+
+```mermaid
+flowchart LR
+  ui[React UI]
+  cache[CallClient cache]
+  nitro[Nitro bridge]
+  sdk[Daily iOS or Android SDK]
+  ui -->|hooks and methods| cache
+  cache <-->|events and commands| nitro
+  nitro <--> sdk
+  sdk --> view[VideoView]
+  sdk --> speaker[Speaker]
+```
+
+Read state from the client. Change it with a method. React to the next snapshot with a hook or an event. The same split is how the Swift, Kotlin, and Flutter SDKs are organized; the names here match those SDKs.
+
+| You want to… | Read | Change | Hear about it |
+| --- | --- | --- | --- |
+| Be in a room | `callState()` | `join`, `leave` | `callStateUpdated` |
+| See who is there | `participants()` | — | `participantJoined`, `participantUpdated`, `participantLeft` |
+| Capture camera or mic | `inputs()` | `setInputsEnabled`, `updateInputs` | `inputsUpdated` |
+| Send a track | `publishing()` | `setIsPublishing` | `publishingUpdated` |
+| Receive a track | `subscriptions()` | `setSubscriptionState` | `subscriptionsUpdated` |
+| Show video | — | `<VideoView>` | `participant.media` |
+| Look like a phone call | — | `join({ systemCall })` | see [System calls](docs/system-calls.md) |
+
+`useCallState`, `useParticipants`, `useInputs`, `usePublishing`, `useActiveSpeaker`, `useAvailableDevices`, `useNetworkStats`, and `useSubscriptions` subscribe to that cache with `useSyncExternalStore`. Pass `null` before the client exists. Audio levels update getters on a side channel and do not wake those hooks; sample them on a timer. See [React](docs/react.md).
+
+## Install
+
+React Native 0.82 or newer (New Architecture), Node 22.13 or newer, iOS 16.4 or newer, Android `minSdkVersion` 24 or newer.
 
 ```bash
 npm install react-native-daily-core
 cd ios && pod install
 ```
 
-Rebuild the iOS and Android apps. Autolinking includes this package and its Nitro dependency. Set permissions in the app:
+Expo:
 
-- `Info.plist`: `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. The config plugin adds the `audio` background mode so an active call can keep playing. It adds `voip` only when `enableSystemCall` is true. A fully muted call can still be suspended, because `audio` keeps the process alive only while the session is playing.
-- Android: the library manifest merges camera, microphone, notification, media-projection, and the meeting foreground service. It does not declare a phone-call service. On API 33+, request `POST_NOTIFICATIONS` at runtime if you want the ongoing-call notification. Declare the media-projection foreground service in the Play Console when you ship screen share.
-
-Screen sharing does not require the Daily native installation guides. Expo apps turn it on with the config plugin: `["react-native-daily-core", { "enableScreenShare": true }]`. `enableSystemCall: true` is the only path that adds CallKit, `voip`, `MANAGE_OWN_CALLS`, and the Telecom service.
-
-On Android, call `startScreenShare()` while the app is in the foreground. This package merges the media-projection permission and foreground service, and it handles the capture permission result.
-
-On iOS, ReplayKit needs a broadcast upload extension in the app target. From the app root, run this once:
-
-```bash
-npx react-native-daily-core setup-ios-screen-share
-cd ios && pod install
+```json
+{
+  "plugins": [
+    ["react-native-daily-core", {"enableScreenShare": true, "enableSystemCall": false}]
+  ]
+}
 ```
 
-The command adds a `DailyScreenCaptureExtension` target, an App Group of `group.<bundle id>` (pass `--app-group` to override it), and the Info.plist keys `startScreenShare()` reads. Re-running it does not overwrite a `SampleHandler` that already subclasses `DailyBroadcastSampleHandler`. Confirm that App Group exists for the bundle id in Xcode (**Signing & Capabilities**) or the Apple Developer portal. Signing uses the development team already set on the app target. Then call `startScreenShare()`. The promise resolves when the broadcast starts. Dismissing the picker without starting rejects the promise and emits `screenShareCanceled`. `stopScreenShare()` resolves when the system broadcast stops. If the upload extension cannot be finished from the app, the red status bar stays until the user ends it.
+`enableScreenShare` adds the iOS ReplayKit upload extension. `enableSystemCall` is the only switch that adds CallKit, the `voip` background mode, `MANAGE_OWN_CALLS`, and the Android Telecom service. Leave it off until you have read [System calls](docs/system-calls.md).
 
-Apps moving off `@daily-co/react-native-daily-js` should read [MIGRATION.md](MIGRATION.md). That package remains Daily's maintained React Native client.
+Camera and microphone usage strings, the iOS `audio` background mode, and the Android meeting foreground service are part of a normal call. A fully muted call can still be suspended: `audio` keeps the process alive while a session is playing. Full steps, permissions, and the vanilla-app equivalents of the plugin are in [Installation](docs/installation.md).
 
-Setup guides: [iOS installation](https://docs.daily.co/docs/ios/installation), [Android installation](https://docs.daily.co/docs/android/installation).
+## A call screen
 
-## Lifecycle
-
-Construct a client with `CallClient.create()`, join a room, read getters, subscribe with `on`, call `leave()` to reuse the same client, and `release()` when you are done with the native instance. `leave()` does not destroy the client; `release()` does. Do not use a client after `release()`.
-
-`participants().local` is always an object while the client exists (including after `leave`). Subscription objects on `subscriptions()` describe camera and microphone profile state; screen subscribe state lives on `participant.media`.
+Create the client once, join from the lobby, and render from hooks.
 
 ```tsx
-import {CallClient, VideoView, useCallState, useParticipants} from 'react-native-daily-core';
+import React, {useEffect, useState} from 'react';
+import {Button, View} from 'react-native';
+import {
+  CallClient,
+  VideoView,
+  useCallState,
+  useInputs,
+  useParticipants,
+} from 'react-native-daily-core';
 
-const call = await CallClient.create();
+export function CallApp({url, token}: {url: string; token?: string}) {
+  const [call, setCall] = useState<CallClient | null>(null);
+  const status = useCallState(call);
+  const {all} = useParticipants(call);
+  const inputs = useInputs(call);
 
-call.on('participantJoined', () => {
-  console.log(call.participants());
-});
+  useEffect(() => {
+    let client: CallClient | null = null;
+    let alive = true;
+    void CallClient.create().then(created => {
+      if (!alive) {
+        created.release();
+        return;
+      }
+      client = created;
+      setCall(created);
+    });
+    return () => {
+      alive = false;
+      client?.release();
+    };
+  }, []);
 
-await call.join({url: 'https://your-team.daily.co/hello'});
-
-await call.setInputsEnabled({microphone: false});
-
-<VideoView client={call} participantId={participant.id} videoSource="camera" />;
-
-await call.leave();
-call.release();
+  if (!call) {
+    return null;
+  }
+  if (status !== 'joined' && status !== 'joining') {
+    return (
+      <Button
+        title="Join"
+        onPress={() => {
+          void call.join({url, token, clientSettings: {camera: true, microphone: true}});
+        }}
+      />
+    );
+  }
+  return (
+    <View style={{flex: 1}}>
+      {Object.values(all).map(participant => (
+        <VideoView
+          key={participant.id}
+          client={call}
+          participantId={participant.id}
+          videoSource="camera"
+          mirror={participant.info.isLocal}
+          style={{flex: 1}}
+        />
+      ))}
+      <Button
+        title={inputs.microphone.isEnabled ? 'Mute' : 'Unmute'}
+        onPress={() => {
+          void call.setInputsEnabled({microphone: !inputs.microphone.isEnabled});
+        }}
+      />
+      <Button title="Leave" onPress={() => void call.leave()} />
+    </View>
+  );
+}
 ```
 
-For React Compiler–friendly function components, use the `useSyncExternalStore` hooks (`useCallState`, `useParticipants`, `useInputs`, `usePublishing`, `useActiveSpeaker`, `useAvailableDevices`, `useNetworkStats`, `useSubscriptions`) instead of reading getters during render. Passing `null` returns the empty value for that hook.
+That is the whole loop: create, join, render `VideoView` from `participants()`, toggle inputs, leave, release on unmount. A lobby, active speaker, screen share, chat, and cloud recording are built the same way in [Building a call](docs/building-a-call.md). The `example/` app is a full manual client; its README has the env file and run commands.
 
-System-call UI is off unless the config plugin was built with `enableSystemCall` and the client was created with `systemCall`. `join({ systemCall })` and `reportIncomingCall` throw `systemCallDisabled` otherwise. `displayIncomingCall` is the Android entry an existing push handler calls first. The library reports the call and emits the VoIP token; the app still owns APNs and FCM credentials.
+Failures reject with `DailyCallError` (`code` and `message`). Listen for `error` during the call. Codes and what to do with them are in [Errors](docs/errors.md).
 
-```ts
-await CallClient.create({
-  systemCall: {
-    displayName: 'Acme',
-    supportsVideo: true,
-    includesCallsInRecents: true,
-    iconTemplate: 'CallkitIcon',
-  },
-});
+## Guides
 
-await call.join({
-  url,
-  token,
-  systemCall: {handle: 'Room', handleType: 'generic', hasVideo: true},
-});
-```
-
-`handleType` is `generic` for a room name. Use `phoneNumber` only for a real telephone number. A push that includes `url` and `token` joins inside the system audio callback, including when the app was killed. A push without a room fires `systemCallAnswered` and the app must `join` immediately; that path only works in the foreground.
-
-Native failures reject with `DailyCallError` (`code` and `message`). Android screen share denial rejects with `screenShareDenied`. A missing foreground activity rejects with `Screen share needs a foreground activity`.
-
-## Exports
-
-- `CallClient` — call session (class)
-- `VideoView` — native video renderer
-- `useCallState`, `useParticipants`, `useRemoteParticipants`, `useInputs`, `usePublishing`, `useActiveSpeaker`, `useAvailableDevices`, `useNetworkStats`, `useSubscriptions` — React hooks over the cache
-- `DailyCallError`, `displayIncomingCall` — coded failures and the Android incoming-call entry point
-- Types in `src/types.ts` (re-exported from the package)
-
-`@daily-co/react-native-daily-js` APIs that are not here include `Daily.createCallObject`, `DailyMediaView`, `setLocalAudio`, and `setLocalVideo`. See [MIGRATION.md](MIGRATION.md).
-
-Features not shipped in this package (absent from both native SDKs at 0.40.0) are listed under **Not shipped** in [docs/native-api.md](docs/native-api.md) (dial-in/out, waiting room, custom track injection, and similar).
-
----
-
-## CallClient reference
-
-Native parity: [iOS CallClient](https://reference-ios.daily.co/documentation/daily/callclient) · [Android CallClient](https://reference-android.daily.co/daily-android/co.daily/-call-client/index.html)
-
-### Construction
-
-| API | Description |
+| Guide | What it answers |
 | --- | --- |
-| `CallClient.create(options?)` | Creates the native client, seeds the cache from a snapshot, and returns `CallClient`. `options.systemCall` opts that client into CallKit or Core-Telecom. `options.notification` sets the Android ongoing-call title, text, and icon. |
+| [Concepts](docs/concepts.md) | Call state, participants, inputs, publishing, subscriptions, and how the cache stays current |
+| [Installation](docs/installation.md) | Expo and vanilla setup, permissions, background modes |
+| [Building a call](docs/building-a-call.md) | Lobby, stage, controls, and teardown |
+| [Participants and video](docs/participants-and-video.md) | Media states, `VideoView`, active speaker, counts |
+| [Media](docs/media.md) | Camera, microphone, devices, torch, zoom, audio levels, network |
+| [Subscriptions](docs/subscriptions.md) | Who you receive, profiles, permissions, eject |
+| [Screen share](docs/screen-share.md) | iOS broadcast extension and Android capture consent |
+| [Messages and cloud](docs/messages-and-cloud.md) | App messages, recording, live streaming, transcription |
+| [React](docs/react.md) | Hooks, events, and what not to put in render |
+| [System calls](docs/system-calls.md) | CallKit and Core-Telecom: outgoing, incoming, hold, mute, cold start |
+| [Errors](docs/errors.md) | `DailyCallError` codes |
+| [Reference](docs/reference.md) | Method, getter, event, and prop lookup |
+| [Native API](docs/native-api.md) | What 0.40.0 ships, and what stays on your server |
+| [Migration](MIGRATION.md) | From `@daily-co/react-native-daily-js` |
 
-### Lifecycle and room
+## Requirements
 
-| Method / getter | Arguments | Returns | Cache / events |
-| --- | --- | --- | --- |
-| `join(options)` | `url`, optional `token`, optional `clientSettings` | `Promise<void>` | Snapshot after join updates getters. Also `callStateUpdated`, participant events. |
-| `leave()` | — | `Promise<void>` | Refetches participants via snapshot; does not clear subscriptions. |
-| `release()` | — | `void` | Destroys native client; later `perform` throws. |
-| `callState()` | — | `CallState` | `callStateUpdated` |
-| `callConfigFor(url, token?)` | Room URL and optional token | `Promise<CallConfiguration>` | Does not mutate cache. |
+- Node >= 22.13
+- React >= 19 and React Native >= 0.82 with the New Architecture
+- `react-native-nitro-modules` 0.37.1, installed with this package
+- iOS deployment target >= 16.4
+- Android `minSdkVersion` >= 24, Android Gradle Plugin 8.5.1 or newer, NDK r28 or newer when you compile native code
+- Daily iOS pod 0.40.0 and `co.daily:client` 0.40.0, pulled in by this package
 
-### Participants
-
-| Method / getter | Returns | Events |
-| --- | --- | --- |
-| `participants()` | `{ local, all }` | `participantJoined`, `participantUpdated`, `participantLeft`, join/leave snapshots |
-| `participantCounts()` | counts | `participantCountsUpdated` |
-| `activeSpeaker()` | `Participant \| null` | `activeSpeakerChanged` |
-
-`participantLeft` includes `reason` when the platform sends it (`hidden`, `leftCall` on iOS).
-
-### Inputs, publishing, devices
-
-| Method / getter | Notes |
-| --- | --- |
-| `inputs()`, `publishing()` | Updated by snapshots and `inputsUpdated` / `publishingUpdated`. |
-| `setInputsEnabled({ camera?, microphone? })` | Native SDK: [iOS](https://reference-ios.daily.co/documentation/daily/callclient/setinputsenabled(_:completion:)) · [Android](https://reference-android.daily.co/daily-android/co.daily/-call-client/set-inputs-enabled.html) |
-| `setIsPublishing({ camera?, microphone? })` | Same pattern as inputs. |
-| `setCameraTorch(enabled)`, `setCameraZoom(ratio)` | Camera controls. |
-| `setAudioDevice(deviceId)` | Prefer updating from `inputsUpdated`; the getter is not set optimistically. |
-| `availableDevices()`, `audioDevice()` | `availableDevicesUpdated`; snapshot may include `audioDevice`. |
-
-### Subscriptions and permissions
-
-| Method | Notes |
-| --- | --- |
-| `subscriptions()`, `subscriptionProfiles()` | Seeded at create when the SDK emits them; updated by `subscriptionsUpdated` / `subscriptionProfilesUpdated`. Camera and microphone on the subscription object; screen on participant media. |
-| `setSubscriptionState(participantId, media)` | `media`: `camera`, `microphone`, `screenVideo`, etc. |
-| `setSubscriptionProfile(participantId, profile)` | Profile name string. |
-| `updatePermissions(participantId, { hasPresence?, canSend? })` | `canSend` is a list of track names (`camera`, `microphone`, `screenVideo`, `screenAudio`). |
-| `updateRemoteParticipants(updates)` | Batch remote input updates. |
-| `ejectRemoteParticipants(ids)` | Remove remote participants. |
-
-### Messages and screen share
-
-| Method | Notes |
-| --- | --- |
-| `sendAppMessage(message, to?)` | `message` must already be JSON text (same as native). Optional `to` participant id; omit to broadcast. |
-| `startScreenShare({ title?, text? })` | Resolves when capture starts. iOS keeps the broadcast picker up until the broadcast starts or the user dismisses it. Android asks for the capture consent, starts the media-projection foreground service, then starts the Daily capture. Denial rejects. Title and text are the Android notification, defaulting to the English screen-share strings. |
-| `stopScreenShare()` | Resolves when capture has stopped. On iOS the promise waits for `systemBroadcastStopped`. The status bar can stay until the user ends the broadcast. |
-
-### Recording, live streaming, transcription
-
-| Methods | Events |
-| --- | --- |
-| `startRecording`, `stopRecording` | `recordingStarted`, `recordingStopped`, `recordingError` |
-| `startLiveStream`, `stopLiveStream`, `addLiveStreamingEndpoints`, `removeLiveStreamingEndpoints` | `liveStreamStarted`, `liveStreamStopped`, `liveStreamError`, `liveStreamWarning` |
-| `startTranscription`, `stopTranscription` | `transcriptionStarted`, `transcriptionStopped`, `transcriptionMessage`, `transcriptionError` |
-
-### Audio levels and network
-
-| Method / getter | Notes |
-| --- | --- |
-| `startLocalAudioLevelObserver(intervalMs?)`, `stopLocalAudioLevelObserver()` | Updates `localAudioLevel()`; opt-in. |
-| `startRemoteParticipantsAudioLevelObserver(intervalMs?)`, `stopRemoteParticipantsAudioLevelObserver()` | Updates `remoteParticipantsAudioLevel()`. |
-| `localAudioLevel()`, `remoteParticipantsAudioLevel()` | Read latest values; do not push high-frequency levels into React state. |
-| `networkStats()` | `networkStatsUpdated` |
-| — | `networkConnectionStatusUpdated` is `{ status: string }`. |
-
-### Events (`on` / `off`)
-
-Register with `call.on(event, handler)` and remove with `call.off(event, handler)` using the **same function reference**. Payload shapes match `CallClientEventMap` in the published types. All events are filtered per client id.
-
-Common events: `callStateUpdated`, `participantJoined`, `participantUpdated`, `participantLeft`, `participantCountsUpdated`, `activeSpeakerChanged`, `inputsUpdated`, `publishingUpdated`, `availableDevicesUpdated`, `subscriptionsUpdated`, `subscriptionProfilesUpdated`, `appMessage`, `appMessageFromRestApi`, `error`, recording/livestream/transcription events, `networkStatsUpdated`, `networkConnectionStatusUpdated`, and on iOS `systemBroadcastStarted` / `systemBroadcastStopped`. Audio levels update `localAudioLevel()` and `remoteParticipantsAudioLevel()` and are not emitted on every sample.
-
----
-
-## VideoView
-
-Renders one participant track from a `CallClient`.
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `client` | `CallClient` | required | Client that owns the room. |
-| `participantId` | `string` | required | Participant id from `participants().all`. |
-| `videoSource` | `'camera' \| 'screenVideo'` | `'camera'` | Which track to show. |
-| `mirror` | `boolean` | `false` | Mirror local preview horizontally. |
-| `objectFit` | `'cover' \| 'contain'` | `'cover'` | Scale mode. |
-| `style` | `ViewStyle` | — | Layout style for the native view. |
-
-The native view refreshes when participant media changes. After `release()`, detach or unmount views for that client.
-
----
-
-## Example
-
-`example/` is the manual test app: join, leave, local and remote video, microphone, and camera. Its config plugin sets `enableSystemCall`, and join reports the room to CallKit or Core-Telecom with a generic handle. It needs Node 22.13 or newer.
-
-```bash
-cd example
-npm install
-npm run ios
-npm run android
-```
-
-Those scripts generate the native projects. Copy `example/daily.env.json.example` to `example/daily.env.json` and set `url` (and optional `token`). For an iOS device build, choose your Apple Development team in Xcode (**Signing & Capabilities**). That choice stays in the generated `example/ios` project and is not committed.
+Do not add `pod 'Daily'` in the app target. Autolinking already depends on it.

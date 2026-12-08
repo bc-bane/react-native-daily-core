@@ -31,7 +31,6 @@ import type {
   SubscriptionsByParticipant,
   SubscriptionMediaState,
   SystemCallJoinOptions,
-  TrackSubscriptionState,
   TranscriptionSettings,
 } from './types';
 
@@ -302,7 +301,7 @@ export class CallClient {
     return this.mutate('setSubscriptionState', {participantId, ...media});
   }
 
-  setSubscriptionProfile(participantId: string, profile: TrackSubscriptionState): Promise<void> {
+  setSubscriptionProfile(participantId: string, profile: string): Promise<void> {
     return this.mutate('setSubscriptionProfile', {participantId, profile});
   }
 
