@@ -1,9 +1,10 @@
 # Documentation
 
-`react-native-daily-core` is a React Native binding to Daily’s iOS and Android `CallClient`. Start with [Concepts](concepts.md) if the current README felt like a function list. Start with [System calls](system-calls.md) if you are wiring CallKit or the Android system call UI.
+`react-native-daily-core` is a React Native binding to Daily’s iOS and Android `CallClient`. Start with [Compared with react-native-daily-js](compared-to-react-native-daily-js.md) if you are choosing a stack. Start with [Concepts](concepts.md) if you already are. Start with [System calls](system-calls.md) if you are wiring CallKit or the Android system call UI.
 
 | Guide | Read it when you are… |
 | --- | --- |
+| [Compared with react-native-daily-js](compared-to-react-native-daily-js.md) | Deciding between this package and `@daily-co/react-native-daily-js` |
 | [Concepts](concepts.md) | Learning the model shared with daily-client-ios, daily-client-android, and daily-flutter |
 | [Installation](installation.md) | Adding the package, permissions, screen share, or the system-call build flag |
 | [Building a call](building-a-call.md) | Writing the lobby and the in-call screen |

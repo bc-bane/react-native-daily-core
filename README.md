@@ -44,7 +44,7 @@ Daily ships [iOS and Android SDKs on a shared Rust core](https://www.daily.co/bl
 - iOS publishing features that exist only in the native SDK, such as [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), are on this path.
 - Install does not pull in `@daily-co/react-native-webrtc`, a background timer, or a random-bytes polyfill.
 
-Apps moving off `@daily-co/react-native-daily-js` should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.40.0 mobile SDKs do not expose (dial-out, waiting rooms, custom track injection) are listed in [docs/native-api.md](docs/native-api.md).
+[Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the long version of this choice: media path, install, system calls, and a pros/cons chart against the `daily-js` client. Apps moving off that package should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.40.0 mobile SDKs do not expose (dial-out, waiting rooms, custom track injection) are listed in [docs/native-api.md](docs/native-api.md).
 
 ## How a call is put together
 
@@ -181,6 +181,7 @@ Failures reject with `DailyCallError` (`code` and `message`). Listen for `error`
 
 | Guide | What it answers |
 | --- | --- |
+| [Compared with react-native-daily-js](docs/compared-to-react-native-daily-js.md) | Why this stack exists, what you gain, what you give up |
 | [Concepts](docs/concepts.md) | Call state, participants, inputs, publishing, subscriptions, and how the cache stays current |
 | [Installation](docs/installation.md) | Expo and vanilla setup, permissions, background modes |
 | [Building a call](docs/building-a-call.md) | Lobby, stage, controls, and teardown |

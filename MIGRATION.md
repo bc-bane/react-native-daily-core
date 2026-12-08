@@ -1,6 +1,6 @@
 # Migrating from `@daily-co/react-native-daily-js` to react-native-daily-core
 
-The guides under [docs/](docs/README.md) explain how the destination API is meant to be used. This file is the method-by-method map from the daily-js wrapper. [System calls](docs/system-calls.md) have no equivalent in `@daily-co/react-native-daily-js`.
+The guides under [docs/](docs/README.md) explain how the destination API is meant to be used. [Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the reason to switch, including the pros and cons. This file is the method-by-method map from the daily-js wrapper. [System calls](docs/system-calls.md) have no equivalent in `@daily-co/react-native-daily-js`.
 
 `react-native-daily-core` is a separate package. It is not a new version of [`@daily-co/react-native-daily-js`](https://github.com/daily-co/react-native-daily-js). That library stays Daily's React Native client and continues to wrap `daily-js`. This one implements `CallClient` on the Daily iOS and Android SDKs.
 
