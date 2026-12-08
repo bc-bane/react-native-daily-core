@@ -165,7 +165,7 @@ export function CallApp({url, token}: {url: string; token?: string}) {
 }
 ```
 
-That is the whole loop: create, join, render `VideoView` from `participants()`, toggle inputs, leave, release on unmount. A lobby, active speaker, screen share, chat, and cloud recording are built the same way in [Building a call](docs/building-a-call.md). The `example/` app is a full manual client; its README has the env file and run commands.
+That is the whole loop: create, join, render `VideoView` from `participants()`, toggle inputs, leave, release on unmount. A lobby, active speaker, screen share, chat, and cloud recording are built the same way in [Building a call](docs/building-a-call.md). The `example/` app is a full manual client. [Example app](docs/example.md) maps its screens to the API. Its README has the env file and run commands.
 
 Failures reject with `DailyCallError` (`code` and `message`). Listen for `error` during the call. Codes and what to do with them are in [Errors](docs/errors.md).
 
@@ -187,6 +187,7 @@ Failures reject with `DailyCallError` (`code` and `message`). Listen for `error`
 | [Errors](docs/errors.md) | `DailyCallError` codes |
 | [Reference](docs/reference.md) | Method, getter, event, and prop lookup |
 | [Native API](docs/native-api.md) | What 0.42.0 ships, and what stays on your server |
+| [Example app](docs/example.md) | Which API each screen in `example/` calls |
 | [Migration](MIGRATION.md) | From `@daily-co/react-native-daily-js`. The agent skill is [`.cursor/skills/migrate-from-daily-js`](.cursor/skills/migrate-from-daily-js/SKILL.md) |
 
 ## Requirements

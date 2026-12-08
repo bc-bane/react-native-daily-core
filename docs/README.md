@@ -18,5 +18,6 @@
 | [Errors](errors.md) | Handling a rejected promise or the `error` event |
 | [Reference](reference.md) | Looking up a signature |
 | [Native API](native-api.md) | Checking whether a Daily feature exists in this package |
+| [Example app](example.md) | Seeing which API each screen in `example/` calls |
 
-[MIGRATION.md](../MIGRATION.md) maps `@daily-co/react-native-daily-js` onto this API. The Cursor skill that applies that map is [`.cursor/skills/migrate-from-daily-js/SKILL.md`](../.cursor/skills/migrate-from-daily-js/SKILL.md). Copy it into the app you are migrating. The `example/` app is the manual test client and uses system calls, screen share, chat, and cloud controls together.
+[MIGRATION.md](../MIGRATION.md) maps `@daily-co/react-native-daily-js` onto this API. The Cursor skill that applies that map is [`.cursor/skills/migrate-from-daily-js/SKILL.md`](../.cursor/skills/migrate-from-daily-js/SKILL.md). Copy it into the app you are migrating. The `example/` app is the manual test client. [Example app](example.md) maps its screens onto the API. It uses system calls, screen share, chat, and cloud controls together.
