@@ -1,0 +1,1 @@
+../../../../ios/WireContract.swift

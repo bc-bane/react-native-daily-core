@@ -45,7 +45,7 @@ export function Lobby({
         <Text style={styles.kicker}>react-native-daily-core</Text>
         <Text style={styles.title}>Join a call</Text>
         <Text style={styles.copy}>
-          Enter a Daily room. Your name, camera, and microphone are sent with join.
+          Enter a Daily room. Joining reports the room to the system call UI, using the room name as the handle.
         </Text>
         <Field label="Display name" value={name} onChangeText={onChangeName} placeholder="Ada" />
         <Field

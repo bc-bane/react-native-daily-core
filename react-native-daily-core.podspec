@@ -16,6 +16,7 @@ Pod::Spec.new do |s|
   s.source       = { :git => "https://github.com/bc-bane/react-native-daily-core.git", :tag => "#{s.version}" }
   s.source_files = "ios/**/*.{h,m,mm,swift}"
   s.static_framework = true
+  s.frameworks = "AVFoundation", "CallKit", "PushKit"
   s.swift_version = "5.9"
   s.pod_target_xcconfig = {
     "DEFINES_MODULE" => "YES",

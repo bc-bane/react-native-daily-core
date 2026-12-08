@@ -1,5 +1,7 @@
 export {CallClient} from './CallClient';
-export {useCallState, useParticipants, useRemoteParticipants} from './hooks';
+export {DailyCallError} from './errors';
+export {displayIncomingCall} from './incomingCall';
+export {useCallState, useParticipants, useRemoteParticipants, useInputs, usePublishing, useActiveSpeaker, useAvailableDevices, useNetworkStats, useSubscriptions} from './hooks';
 export {VideoView} from './VideoView';
 export type {VideoViewProps} from './VideoView';
 export type {
@@ -8,6 +10,11 @@ export type {
   CallClientEventName,
   CallConfiguration,
   CallState,
+  CreateOptions,
+  IncomingCallOptions,
+  NotificationConfig,
+  SystemCallConfig,
+  SystemCallJoinOptions,
   CameraFacingMode,
   ClientSettingsUpdate,
   InputSettingsPatch,

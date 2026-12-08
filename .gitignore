@@ -8,4 +8,5 @@ npm-debug.log
 yarn-error.log
 
 android/build
+native/DailyCoreContract/.build
 *.iml

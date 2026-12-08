@@ -8,7 +8,7 @@ React Native ships the methods that exist on both. The JavaScript names match th
 
 - Lifecycle: `join`, `leave`, `release`, `callState`, `callConfigFor`
 - Participants: `participants`, `participantCounts`, `participantJoined`, `participantUpdated`, `participantLeft`, `activeSpeaker`
-- Inputs and publishing: `inputs`, `publishing`, `setInputsEnabled`, `setIsPublishing`, `updateInputs`, `updatePublishing`, `setCameraTorch`, `setCameraZoom`, `setAudioDevice`, `availableDevices`
+- Inputs and publishing: `inputs`, `publishing`, `setInputsEnabled`, `setIsPublishing`, `updateInputs`, `setCameraTorch`, `setCameraZoom`, `setAudioDevice`, `availableDevices`
 - Subscriptions: `setSubscriptionState`, `setSubscriptionProfile`
 - Admin: `updatePermissions`, `updateRemoteParticipants`, `ejectRemoteParticipants`
 - Messages: `sendAppMessage`

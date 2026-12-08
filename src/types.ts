@@ -112,10 +112,43 @@ export interface InputSettingsPatch {
   };
 }
 
+export interface SystemCallConfig {
+  displayName: string;
+  supportsVideo?: boolean;
+  includesCallsInRecents?: boolean;
+  /** Template image name in the app asset catalog. CallKit masks it. */
+  iconTemplate?: string;
+}
+
+export interface SystemCallJoinOptions {
+  handle: string;
+  handleType?: 'generic' | 'phoneNumber';
+  hasVideo?: boolean;
+}
+
+export interface NotificationConfig {
+  title?: string;
+  text?: string;
+  iconName?: string;
+}
+
+export interface CreateOptions {
+  systemCall?: SystemCallConfig;
+  notification?: NotificationConfig;
+}
+
+export interface IncomingCallOptions extends SystemCallJoinOptions {
+  callId: string;
+  url?: string;
+  token?: string;
+  displayName?: string;
+}
+
 export interface JoinOptions {
   url: string;
   token?: string;
   clientSettings?: ClientSettingsUpdate;
+  systemCall?: SystemCallJoinOptions;
 }
 
 export interface IceServer {
@@ -226,8 +259,12 @@ export type CallClientEventName =
   | 'appMessage'
   | 'appMessageFromRestApi'
   | 'error'
+  | 'audioDeviceUpdated'
   | 'networkStatsUpdated'
   | 'networkConnectionStatusUpdated'
+  | 'screenShareCanceled'
+  | 'systemCallAnswered'
+  | 'systemCallEnded'
   | 'localAudioLevel'
   | 'remoteParticipantsAudioLevel'
   | 'recordingStarted'
@@ -256,11 +293,15 @@ export interface CallClientEventMap {
   subscriptionsUpdated: SubscriptionsByParticipant;
   subscriptionProfilesUpdated: SubscriptionProfiles;
   availableDevicesUpdated: AvailableDevices;
+  audioDeviceUpdated: {deviceId: string | null};
   appMessage: {message: string; from: string};
   appMessageFromRestApi: {message: string};
-  error: {message: string};
+  error: {message: string; code?: string};
   networkStatsUpdated: NetworkStats;
-  networkConnectionStatusUpdated: Record<string, unknown>;
+  networkConnectionStatusUpdated: {status: string};
+  screenShareCanceled: Record<string, never>;
+  systemCallAnswered: {callId: string};
+  systemCallEnded: {callId: string; reason: string};
   localAudioLevel: {audioLevel: number};
   remoteParticipantsAudioLevel: {[participantId: string]: number};
   recordingStarted: {streamId: string};

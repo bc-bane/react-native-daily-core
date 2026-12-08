@@ -10,15 +10,15 @@ const podspecContents = fs.readFileSync(podspecPath, 'utf8');
 const broadcastPodMatch = podspecContents.match(/DailySystemBroadcast",\s*"([^"]+)"/);
 const BROADCAST_POD_VERSION = broadcastPodMatch ? broadcastPodMatch[1] : '0.40.0';
 
-function screenShareIdentity(bundleId) {
-  if (!bundleId || bundleId.includes('$')) {
+function screenShareIdentity(bundleId, options = {}) {
+  if (!bundleId) {
     throw new Error(
-      'The iOS app target needs a concrete PRODUCT_BUNDLE_IDENTIFIER before screen share can be set up.',
+      'The iOS app target needs a PRODUCT_BUNDLE_IDENTIFIER before screen share can be set up.',
     );
   }
   return {
     bundleId,
-    appGroup: `group.${bundleId}`,
+    appGroup: options.appGroup || `group.${bundleId}`,
     extensionBundleId: `${bundleId}.ScreenCaptureExtension`,
     targetName: TARGET_NAME,
   };
@@ -27,14 +27,18 @@ function screenShareIdentity(bundleId) {
 function writeExtensionFiles(iosRoot, identity) {
   const directory = path.join(iosRoot, identity.targetName);
   fs.mkdirSync(directory, {recursive: true});
-  fs.writeFileSync(path.join(directory, 'SampleHandler.swift'), sampleHandlerSource(identity));
+  const handlerPath = path.join(directory, 'SampleHandler.swift');
+  const existing = fs.existsSync(handlerPath) ? fs.readFileSync(handlerPath, 'utf8') : '';
+  if (!existing.includes('DailyBroadcastSampleHandler')) {
+    fs.writeFileSync(handlerPath, sampleHandlerSource(identity));
+  }
   fs.writeFileSync(
     path.join(directory, `${identity.targetName}-Info.plist`),
-    extensionInfoPlist(),
+    plist.build(extensionInfoObject()),
   );
   fs.writeFileSync(
     path.join(directory, `${identity.targetName}.entitlements`),
-    extensionEntitlements(identity),
+    plist.build(extensionEntitlementsObject(identity)),
   );
 }
 
@@ -78,11 +82,11 @@ function ensureExtensionTarget(project, identity) {
         APPLICATION_EXTENSION_API_ONLY: 'YES',
         CODE_SIGN_ENTITLEMENTS: `"${identity.targetName}/${identity.targetName}.entitlements"`,
         CODE_SIGN_STYLE: 'Automatic',
-        CURRENT_PROJECT_VERSION: '1',
+        CURRENT_PROJECT_VERSION: appBuildSettings(project).CURRENT_PROJECT_VERSION || '1',
         GENERATE_INFOPLIST_FILE: 'NO',
         INFOPLIST_FILE: `"${identity.targetName}/${identity.targetName}-Info.plist"`,
-        IPHONEOS_DEPLOYMENT_TARGET: '16.4',
-        MARKETING_VERSION: '1.0',
+        IPHONEOS_DEPLOYMENT_TARGET: appBuildSettings(project).IPHONEOS_DEPLOYMENT_TARGET || '16.4',
+        MARKETING_VERSION: appBuildSettings(project).MARKETING_VERSION || '1.0',
         PRODUCT_BUNDLE_IDENTIFIER: `"${identity.extensionBundleId}"`,
         SWIFT_VERSION: '5.9',
         TARGETED_DEVICE_FAMILY: '"1,2"',
@@ -189,13 +193,13 @@ end
 `;
 }
 
-function setupIosScreenShare(appRoot) {
+function setupIosScreenShare(appRoot, options = {}) {
   const iosRoot = findIosRoot(appRoot);
   const projectPath = findXcodeProject(iosRoot);
   const project = xcode.project(projectPath);
   project.parseSync();
   const bundleId = bundleIdentifier(project);
-  const identity = screenShareIdentity(bundleId);
+  const identity = screenShareIdentity(bundleId, options);
   writeExtensionFiles(iosRoot, identity);
   ensureExtensionTarget(project, identity);
   updateAppInfoPlist(project, iosRoot, identity);
@@ -230,16 +234,22 @@ function findXcodeProject(iosRoot) {
 
 function applicationTargetUuid(project) {
   const section = project.pbxNativeTargetSection();
+  const apps = [];
   for (const key of Object.keys(section)) {
     if (String(key).endsWith('_comment')) {
       continue;
     }
     const productType = String(section[key].productType || '').replace(/"/g, '');
     if (productType === 'com.apple.product-type.application') {
-      return key;
+      apps.push({key, name: unquote(section[key].name)});
     }
   }
-  return project.getFirstTarget().uuid;
+  if (apps.length === 0) {
+    return project.getFirstTarget().uuid;
+  }
+  const projectName = unquote(project.getFirstProject().firstProject.name);
+  const named = apps.find(app => app.name === projectName);
+  return (named || apps[0]).key;
 }
 
 function bundleIdentifier(project) {
@@ -259,24 +269,9 @@ function updateAppInfoPlist(project, iosRoot, identity) {
 }
 
 function patchInfoPlistKeys(infoPath, identity) {
-  let text = fs.readFileSync(infoPath, 'utf8');
-  text = upsertPlistStringKey(text, 'RTCAppGroupIdentifier', identity.appGroup);
-  text = upsertPlistStringKey(
-    text,
-    'DailyScreenCaptureExtensionBundleIdentifier',
-    identity.extensionBundleId,
-  );
-  fs.writeFileSync(infoPath, text);
-}
-
-function upsertPlistStringKey(text, key, value) {
-  const escaped = value.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-  const block = new RegExp(`<key>${key}</key>\\s*<string>[^<]*</string>`, 'm');
-  const entry = `\t<key>${key}</key>\n\t<string>${escaped}</string>`;
-  if (block.test(text)) {
-    return text.replace(block, entry);
-  }
-  return text.replace(/(\s*)<\/dict>(\s*<\/plist>)/, `$1${entry}\n$1</dict>$2`);
+  const parsed = fs.existsSync(infoPath) ? plist.parse(fs.readFileSync(infoPath, 'utf8')) : {};
+  applyInfoPlist(parsed, identity);
+  fs.writeFileSync(infoPath, plist.build(parsed));
 }
 
 function updateAppEntitlements(project, iosRoot, identity) {
@@ -396,55 +391,29 @@ class SampleHandler: DailyBroadcastSampleHandler {
 `;
 }
 
-function extensionInfoPlist() {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
-  <string>$(DEVELOPMENT_LANGUAGE)</string>
-  <key>CFBundleDisplayName</key>
-  <string>Daily Screen Share</string>
-  <key>CFBundleExecutable</key>
-  <string>$(EXECUTABLE_NAME)</string>
-  <key>CFBundleIdentifier</key>
-  <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>CFBundleName</key>
-  <string>$(PRODUCT_NAME)</string>
-  <key>CFBundlePackageType</key>
-  <string>XPC!</string>
-  <key>CFBundleShortVersionString</key>
-  <string>$(MARKETING_VERSION)</string>
-  <key>CFBundleVersion</key>
-  <string>$(CURRENT_PROJECT_VERSION)</string>
-  <key>NSExtension</key>
-  <dict>
-    <key>NSExtensionPointIdentifier</key>
-    <string>com.apple.broadcast-services-upload</string>
-    <key>NSExtensionPrincipalClass</key>
-    <string>$(PRODUCT_MODULE_NAME).SampleHandler</string>
-    <key>RPBroadcastProcessMode</key>
-    <string>RPBroadcastProcessModeSampleBuffer</string>
-  </dict>
-</dict>
-</plist>
-`;
+function extensionInfoObject() {
+  return {
+    CFBundleDevelopmentRegion: '$(DEVELOPMENT_LANGUAGE)',
+    CFBundleDisplayName: 'Daily Screen Share',
+    CFBundleExecutable: '$(EXECUTABLE_NAME)',
+    CFBundleIdentifier: '$(PRODUCT_BUNDLE_IDENTIFIER)',
+    CFBundleInfoDictionaryVersion: '6.0',
+    CFBundleName: '$(PRODUCT_NAME)',
+    CFBundlePackageType: 'XPC!',
+    CFBundleShortVersionString: '$(MARKETING_VERSION)',
+    CFBundleVersion: '$(CURRENT_PROJECT_VERSION)',
+    NSExtension: {
+      NSExtensionPointIdentifier: 'com.apple.broadcast-services-upload',
+      NSExtensionPrincipalClass: '$(PRODUCT_MODULE_NAME).SampleHandler',
+      RPBroadcastProcessMode: 'RPBroadcastProcessModeSampleBuffer',
+    },
+  };
 }
 
-function extensionEntitlements(identity) {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>com.apple.security.application-groups</key>
-  <array>
-    <string>${identity.appGroup}</string>
-  </array>
-</dict>
-</plist>
-`;
+function extensionEntitlementsObject(identity) {
+  return {
+    'com.apple.security.application-groups': [identity.appGroup],
+  };
 }
 
 module.exports = {

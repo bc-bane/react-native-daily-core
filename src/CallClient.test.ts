@@ -31,6 +31,8 @@ jest.mock('./NitroDailyCallClient', () => ({
 }));
 
 import {CallClient} from './CallClient';
+import {DailyCallError} from './errors';
+import {wireError} from './contract/wire';
 
 function participant(id: string, userName: string): Participant {
   return {
@@ -81,7 +83,10 @@ describe('CallClient cache', () => {
         });
       }
       if (action === 'leave') {
-        return JSON.stringify({});
+        return JSON.stringify({
+          callState: 'left',
+          participants: {local, all: {local}},
+        });
       }
       return '{}';
     });
@@ -203,5 +208,136 @@ describe('CallClient cache', () => {
     emit(call.id, 'transcriptionStopped', {stoppedByError: true});
     emit(call.id, 'callStateUpdated', {state: 'joined'});
     expect(call.callState()).toBe('joined');
+  });
+
+  test('an older revision does not rewind a newer participant update', async () => {
+    const call = await createCall();
+    emit(call.id, 'participantJoined', {rev: 2, data: participant('remote', 'Grace')});
+    emit(call.id, 'participantUpdated', {rev: 1, data: participant('remote', 'Old')});
+    expect(call.participants().all.remote?.info.userName).toBe('Grace');
+  });
+
+  test('leave during an in-flight join keeps the leave snapshot', async () => {
+    const local = participant('local', 'Ada');
+    let resolveJoin: ((value: string) => void) | undefined;
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'snapshot') {
+        return JSON.stringify({callState: 'initialized', participants: {local, all: {}}});
+      }
+      if (action === 'join') {
+        return new Promise<string>(resolve => {
+          resolveJoin = resolve;
+        });
+      }
+      if (action === 'leave') {
+        return JSON.stringify({
+          rev: 4,
+          callState: 'left',
+          participants: {local, all: {local}},
+        });
+      }
+      return '{}';
+    });
+    const call = await createCall();
+    const joining = call.join({url: 'https://example.daily.co/room'});
+    const leaving = call.leave();
+    await Promise.resolve();
+    await Promise.resolve();
+    resolveJoin?.(JSON.stringify({rev: 3, callState: 'joined', participants: {local, all: {local}}}));
+    await joining;
+    await leaving;
+    expect(call.callState()).toBe('left');
+  });
+
+  test('setAudioDevice stores the device from the returned snapshot', async () => {
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'setAudioDevice') {
+        return JSON.stringify({rev: 2, audioDevice: 'speakerphone', callState: 'joined'});
+      }
+      return JSON.stringify({callState: 'initialized', participants: {local: null, all: {}}});
+    });
+    const call = await createCall();
+    await call.setAudioDevice('speakerphone');
+    expect(call.audioDevice()).toBe('speakerphone');
+  });
+
+  test('a throwing listener does not skip the next listener', async () => {
+    const call = await createCall();
+    const seen: string[] = [];
+    const thrown: unknown[] = [];
+    const real = global.queueMicrotask;
+    global.queueMicrotask = callback => {
+      try {
+        callback();
+      } catch (error) {
+        thrown.push(error);
+      }
+    };
+    try {
+      call.on('callStateUpdated', () => {
+        throw new Error('listener failed');
+      });
+      call.on('callStateUpdated', () => {
+        seen.push('second');
+      });
+      emit(call.id, 'callStateUpdated', {state: 'joined'});
+      expect(seen).toEqual(['second']);
+      expect(thrown).toHaveLength(1);
+      expect(call.callState()).toBe('joined');
+    } finally {
+      global.queueMicrotask = real;
+    }
+  });
+
+  test('leave clears the active speaker when the snapshot omits it', async () => {
+    const local = participant('local', 'Ada');
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'leave') {
+        return JSON.stringify({callState: 'left', participants: {local, all: {local}}});
+      }
+      return JSON.stringify({callState: 'joined', participants: {local, all: {local}}});
+    });
+    const call = await createCall();
+    emit(call.id, 'activeSpeakerChanged', {participant: participant('remote', 'Grace')});
+    expect(call.activeSpeaker()?.id).toBe('remote');
+    await call.leave();
+    expect(call.callState()).toBe('left');
+    expect(call.activeSpeaker()).toBeNull();
+  });
+
+  test('native failures reject with DailyCallError', async () => {
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'setUserName') {
+        throw new Error(wireError('daily', 'name rejected'));
+      }
+      return '{}';
+    });
+    const call = await createCall();
+    await expect(call.setUserName('Ada')).rejects.toMatchObject({
+      name: 'DailyCallError',
+      code: 'daily',
+      message: 'name rejected',
+    });
+  });
+
+  test('system-call methods throw when the client was not created with systemCall', async () => {
+    const call = await createCall();
+    await expect(
+      call.join({url: 'https://example.daily.co/room', systemCall: {handle: 'Room'}}),
+    ).rejects.toBeInstanceOf(DailyCallError);
+    await expect(call.reportIncomingCall({callId: '1', handle: 'Room'})).rejects.toMatchObject({
+      code: 'systemCallDisabled',
+    });
+  });
+
+  test('a denied screen share rejects with screenShareDenied', async () => {
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'startScreenShare') {
+        throw new Error(wireError('screenShareDenied', 'Screen share permission was not granted'));
+      }
+      return '{}';
+    });
+    const call = await createCall();
+    await expect(call.startScreenShare()).rejects.toMatchObject({code: 'screenShareDenied'});
   });
 });

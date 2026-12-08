@@ -24,13 +24,19 @@ class DailyVideoHost: UIView {
     return nil
   }
 
+  private var appliedTrack: VideoTrack?
   func refreshTrack() {
     let apply = {
-      self.videoView.track = DailyClientRegistry.shared.videoTrack(
+      let track = DailyClientRegistry.shared.videoTrack(
         clientId: self.clientId,
         participantId: self.participantId,
         source: self.videoSource
       )
+      if self.appliedTrack === track {
+        return
+      }
+      self.appliedTrack = track
+      self.videoView.track = track
     }
     if Thread.isMainThread {
       MainActor.assumeIsolated(apply)
@@ -40,7 +46,10 @@ class DailyVideoHost: UIView {
   }
 
   func clearTrack() {
-    let apply = { self.videoView.track = nil }
+    let apply = {
+      self.appliedTrack = nil
+      self.videoView.track = nil
+    }
     if Thread.isMainThread {
       MainActor.assumeIsolated(apply)
     } else {
@@ -150,7 +159,33 @@ public class DailyClientRegistry: NSObject {
   private var boxes: [Int: CallBox] = [:]
   private let hosts = NSHashTable<DailyVideoHost>.weakObjects()
 
+  private var adoptableClientId: Int?
+
+  func localPublishing() -> (camera: Bool, microphone: Bool) {
+    guard let id = existingClientId(), let box = boxes[id] else {
+      return (false, false)
+    }
+    return (box.client.publishing.camera.isPublishing, box.client.publishing.microphone.isPublishing)
+  }
+
+  func existingClientId() -> Int? {
+    boxes.keys.sorted().first
+  }
+
+  func clientForSystemJoin() -> Int {
+    if let id = boxes.keys.sorted().first {
+      return id
+    }
+    let id = createOnMain()
+    adoptableClientId = id
+    return id
+  }
+
   @objc public func createOnMain() -> Int {
+    if let existing = adoptableClientId, boxes[existing] != nil {
+      adoptableClientId = nil
+      return existing
+    }
     let id = nextId
     nextId += 1
     let box = CallBox(clientId: id)
@@ -200,8 +235,12 @@ public class DailyClientRegistry: NSObject {
   @objc public func perform(_ clientId: Int, action: String, payloadJson: String, completion: @escaping (String?, String?) -> Void) {
     let once = OnceCompletion(completion)
     onMain {
+      if clientId == 0 {
+        SystemCallCenter.shared.perform(action: action, payloadJson: payloadJson, completion: once.call)
+        return
+      }
       guard let box = self.boxes[clientId] else {
-        once.call(nil, "Unknown CallClient \(clientId)")
+        once.call(nil, wireError(code: "unknownClient", message: "Unknown CallClient \(clientId)"))
         return
       }
       box.perform(action: action, payloadJson: payloadJson) { json, error in
@@ -264,28 +303,22 @@ public class DailyClientRegistry: NSObject {
 }
 
 private final class OnceCompletion: @unchecked Sendable {
-  private static let timeoutSeconds: TimeInterval = 30
   private let lock = NSLock()
   private var completion: Completion?
-  private var timeoutWorkItem: DispatchWorkItem?
 
   init(_ completion: @escaping Completion) {
     self.completion = completion
-    let work = DispatchWorkItem { [weak self] in
-      self?.call(nil, "CallClient action did not finish")
-    }
-    timeoutWorkItem = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.timeoutSeconds, execute: work)
   }
 
   func call(_ json: String?, _ error: String?) {
     lock.lock()
     let completion = self.completion
     self.completion = nil
-    timeoutWorkItem?.cancel()
-    timeoutWorkItem = nil
     lock.unlock()
-    completion?(json, error)
+    let coded = error.map { existing -> String in
+      existing.hasPrefix("{") ? existing : wireError(code: "daily", message: existing)
+    }
+    completion?(json, coded)
   }
 }
 
@@ -293,6 +326,14 @@ private final class OnceCompletion: @unchecked Sendable {
 private final class CallBox: NSObject, CallClientDelegate {
   let clientId: Int
   let client: CallClient
+  private var revision = 0
+  private var activeSpeakerJson: Any = NSNull()
+  private var networkStatsJson: Any = NSNull()
+  private var screenShareWait: Completion?
+  private var screenSharePicker: UIView?
+  private var awaitingBroadcast = false
+  private var broadcastLive = false
+  private var stopWait: Completion?
 
   init(clientId: Int) {
     self.clientId = clientId
@@ -303,9 +344,12 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   func teardown() {
     let state = client.callState
-    client.delegate = nil
     if state == .joined || state == .joining {
-      client.leave { _ in }
+      client.leave { [self] _ in
+        self.client.delegate = nil
+      }
+    } else {
+      client.delegate = nil
     }
   }
 
@@ -315,7 +359,18 @@ private final class CallBox: NSObject, CallClientDelegate {
     case "join":
       join(payload, completion)
     case "leave":
-      client.leave { result in self.finish(result, completion) { self.snapshot() } }
+      SystemCallCenter.shared.requestLocalEnd()
+      client.leave { result in
+        self.hop {
+          switch result {
+          case .success:
+            self.clearTransientState()
+            completion(self.snapshot(), nil)
+          case .failure(let error):
+            completion(nil, wireError(code: "daily", message: describe(error)))
+          }
+        }
+      }
     case "callConfigFor":
       callConfig(payload, completion)
     case "setUserName":
@@ -399,6 +454,32 @@ private final class CallBox: NSObject, CallClientDelegate {
   }
 
   private func join(_ payload: [String: Any], _ completion: @escaping Completion) {
+    if payload["systemCall"] is [String: Any] {
+      guard SystemCallCenter.shared.isEnabled else {
+        completion(nil, wireError(code: "systemCallDisabled", message: "System call integration is not enabled"))
+        return
+      }
+      let system = payload["systemCall"] as? [String: Any] ?? [:]
+      let handle = (system["handle"] as? String) ?? "Call"
+      let handleType = (system["handleType"] as? String) ?? "generic"
+      let hasVideo = (system["hasVideo"] as? Bool) ?? true
+      SystemCallCenter.shared.beginOutgoing(handle: handle, handleType: handleType, hasVideo: hasVideo) { activated, error in
+        if let error {
+          completion(nil, error)
+          return
+        }
+        guard activated else {
+          completion(nil, wireError(code: "systemCallEnded", message: "System call ended before audio started"))
+          return
+        }
+        self.joinDaily(payload, completion)
+      }
+      return
+    }
+    joinDaily(payload, completion)
+  }
+
+  private func joinDaily(_ payload: [String: Any], _ completion: @escaping Completion) {
     guard let urlString = payload["url"] as? String, let url = URL(string: urlString) else {
       completion(nil, "A room URL is required")
       return
@@ -408,10 +489,12 @@ private final class CallBox: NSObject, CallClientDelegate {
       self.hop {
         switch result {
         case .success:
+          SystemCallCenter.shared.reportConnected()
           DailyClientRegistry.shared.updateIdleTimer()
           completion(self.snapshot(), nil)
         case .failure(let error):
-          completion(nil, describe(error))
+          SystemCallCenter.shared.reportFailed()
+          completion(nil, wireError(code: "daily", message: describe(error)))
         }
       }
     }
@@ -487,23 +570,57 @@ private final class CallBox: NSObject, CallClientDelegate {
     hop {
       guard let bundleId = Bundle.main.object(forInfoDictionaryKey: "DailyScreenCaptureExtensionBundleIdentifier") as? String,
             !bundleId.isEmpty else {
-        completion(nil, "Screen share needs DailyScreenCaptureExtensionBundleIdentifier in Info.plist")
+        completion(nil, wireError(code: "screenShareFailed", message: "Screen share needs DailyScreenCaptureExtensionBundleIdentifier in Info.plist"))
         return
       }
       guard let window = keyWindow() else {
-        completion(nil, "Screen share needs a visible window")
+        completion(nil, wireError(code: "screenShareFailed", message: "Screen share needs a visible window"))
         return
       }
       let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 44, height: 44))
       picker.preferredExtension = bundleId
       picker.showsMicrophoneButton = false
+      picker.alpha = 0.02
       window.addSubview(picker)
-      picker.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
-      DispatchQueue.main.async {
+      picker.layoutIfNeeded()
+      guard let button = findBroadcastButton(in: picker) else {
         picker.removeFromSuperview()
+        completion(nil, wireError(code: "screenShareFailed", message: "Screen share picker button was not found"))
+        return
       }
-      completion("{}", nil)
+      self.screenSharePicker = picker
+      self.screenShareWait = completion
+      self.awaitingBroadcast = true
+      button.sendActions(for: .touchUpInside)
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(self.screenShareAppBecameActive),
+        name: UIApplication.didBecomeActiveNotification,
+        object: nil
+      )
     }
+  }
+
+  @objc private func screenShareAppBecameActive() {
+    guard awaitingBroadcast else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+      guard let self, self.awaitingBroadcast, !self.broadcastLive else { return }
+      self.finishScreenShareWait(
+        nil,
+        wireError(code: "screenShareCanceled", message: "Screen share was canceled")
+      )
+      self.emit("screenShareCanceled", [:])
+    }
+  }
+
+  private func finishScreenShareWait(_ json: String?, _ error: String?) {
+    awaitingBroadcast = false
+    NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
+    screenSharePicker?.removeFromSuperview()
+    screenSharePicker = nil
+    let wait = screenShareWait
+    screenShareWait = nil
+    wait?(json, error)
   }
 
   private func stopScreenShare(_ completion: @escaping Completion) {
@@ -511,9 +628,13 @@ private final class CallBox: NSObject, CallClientDelegate {
       self.hop {
         switch result {
         case .success:
-          completion(self.snapshot(), nil)
+          if self.broadcastLive {
+            self.stopWait = completion
+          } else {
+            completion(self.snapshot(), nil)
+          }
         case .failure(let error):
-          completion(nil, describe(error))
+          completion(nil, wireError(code: "daily", message: describe(error)))
         }
       }
     }
@@ -531,7 +652,17 @@ private final class CallBox: NSObject, CallClientDelegate {
       completion(nil, "Unknown audio device")
       return
     }
-    client.set(preferredAudioDevice: device) { result in self.finish(result, completion) }
+    client.set(preferredAudioDevice: device) { result in
+      self.hop {
+        switch result {
+        case .success:
+          self.emit("audioDeviceUpdated", ["deviceId": device.deviceID])
+          completion(self.snapshot(), nil)
+        case .failure(let error):
+          completion(nil, wireError(code: "daily", message: describe(error)))
+        }
+      }
+    }
   }
 
   private func setSubscription(_ payload: [String: Any], _ completion: @escaping Completion) {
@@ -631,9 +762,16 @@ private final class CallBox: NSObject, CallClientDelegate {
     }
   }
 
+  private func clearTransientState() {
+    activeSpeakerJson = NSNull()
+    networkStatsJson = NSNull()
+  }
+
   private func snapshot() -> String {
+    revision += 1
     let participants = client.participants
     let body: [String: Any] = [
+      "rev": revision,
       "callState": client.callState.rawValue,
       "participants": participantsJson(participants),
       "participantCounts": ["present": client.participantCounts.present, "hidden": client.participantCounts.hidden],
@@ -641,6 +779,10 @@ private final class CallBox: NSObject, CallClientDelegate {
       "publishing": publishingJson(client.publishing),
       "availableDevices": devicesJson(client.availableDevices),
       "audioDevice": client.audioDevice.deviceID,
+      "activeSpeaker": activeSpeakerJson,
+      "networkStats": networkStatsJson,
+      "localAudioLevel": 0,
+      "remoteParticipantsAudioLevel": [:] as [String: Double],
     ]
     return stringify(body)
   }
@@ -669,7 +811,9 @@ private final class CallBox: NSObject, CallClientDelegate {
   }
 
   private func emit(_ type: String, _ payload: [String: Any]) {
-    DailyClientRegistry.shared.emit(clientId: clientId, type: type, payload: stringify(payload))
+    revision += 1
+    let wrapped: [String: Any] = ["rev": revision, "data": payload]
+    DailyClientRegistry.shared.emit(clientId: clientId, type: type, payload: stringify(wrapped))
     if type == "participantJoined" || type == "participantUpdated" || type == "participantLeft" {
       DailyClientRegistry.shared.refreshHosts()
     }
@@ -696,7 +840,10 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, participantLeft participant: Participant, withReason reason: ParticipantLeftReason) {
     hop {
-      self.emit("participantLeft", ["participant": participantJson(participant), "reason": reason.rawValue])
+      self.emit("participantLeft", [
+        "participant": participantJson(participant),
+        "reason": normalizeLeaveReason(reason.rawValue),
+      ])
     }
   }
 
@@ -708,7 +855,9 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, activeSpeakerChanged activeSpeaker: Participant?) {
     hop {
-      self.emit("activeSpeakerChanged", ["participant": activeSpeaker.map { participantJson($0) } ?? NSNull()])
+      let json: Any = activeSpeaker.map { participantJson($0) } ?? NSNull()
+      self.activeSpeakerJson = json
+      self.emit("activeSpeakerChanged", ["participant": json])
     }
   }
 
@@ -738,7 +887,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, appMessageAsJson jsonData: Data, from participantID: ParticipantID) {
     hop {
-      self.emit("appMessage", ["message": appMessageText(jsonData), "from": participantID.uuidString])
+      self.emit("appMessage", ["message": appMessageText(jsonData), "from": normalizeParticipantId(participantID.uuidString)])
     }
   }
 
@@ -750,28 +899,26 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, networkStatsUpdated networkStats: NetworkStats) {
     hop {
-      self.emit("networkStatsUpdated", [
+      let body: [String: Any] = [
         "quality": networkStats.quality,
         "threshold": networkStats.threshold.rawValue,
         "previousThreshold": networkStats.previousThreshold?.rawValue ?? NSNull(),
-      ])
+      ]
+      self.networkStatsJson = body
+      self.emit("networkStatsUpdated", body)
     }
   }
 
   nonisolated func callClient(_ callClient: CallClient, networkConnectionStatusUpdated status: NetworkConnectionStatusUpdate) {
     hop {
-      let description: String
+      let text: String
       if let data = try? JSONEncoder().encode(status),
-         let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-         let encoded = json["description"] as? String {
-        description = encoded
-      } else if let data = try? JSONEncoder().encode(status),
-                let string = String(data: data, encoding: .utf8) {
-        description = string
+         let string = String(data: data, encoding: .utf8) {
+        text = string
       } else {
-        description = "{}"
+        text = String(describing: status)
       }
-      self.emit("networkConnectionStatusUpdated", ["description": description])
+      self.emit("networkConnectionStatusUpdated", ["status": text])
     }
   }
 
@@ -785,7 +932,7 @@ private final class CallBox: NSObject, CallClientDelegate {
     hop {
       var levels: [String: Double] = [:]
       participantsAudioLevel.forEach { id, level in
-        levels[id.uuidString] = Double(level)
+        levels[normalizeParticipantId(id.uuidString)] = Double(level)
       }
       DailyClientRegistry.shared.emitRemoteAudioLevels(clientId: self.clientId, levels: levels)
     }
@@ -796,7 +943,7 @@ private final class CallBox: NSObject, CallClientDelegate {
       var body: [String: Any] = [:]
       for id in subscriptions.keys {
         guard let settings = subscriptions[id] else { continue }
-        body[id.uuidString] = [
+        body[normalizeParticipantId(id.uuidString)] = [
           "profile": settings.profile.stringValue,
           "media": mediaSubscriptionJson(settings.media),
         ]
@@ -866,14 +1013,16 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, transcriptionStoppedBy trigger: TranscriptionStopTrigger?) {
     hop {
-      self.emit("transcriptionStopped", ["stoppedByError": trigger != nil])
+      let described = String(describing: trigger).lowercased()
+      let stoppedByError = trigger != nil && described.contains("error")
+      self.emit("transcriptionStopped", ["stoppedByError": stoppedByError])
     }
   }
 
   nonisolated func callClient(_ callClient: CallClient, transcriptionMessage: TranscriptionMessage) {
     hop {
       self.emit("transcriptionMessage", [
-        "participantId": transcriptionMessage.participantID.uuidString,
+        "participantId": normalizeParticipantId(transcriptionMessage.participantID.uuidString),
         "text": transcriptionMessage.text,
         "timestamp": ISO8601DateFormatter().string(from: transcriptionMessage.timestamp),
       ])
@@ -888,15 +1037,38 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClientDidDetectStartOfSystemBroadcast(_ callClient: CallClient) {
     hop {
+      self.broadcastLive = true
+      self.awaitingBroadcast = false
       self.emit("systemBroadcastStarted", [:])
-      self.client.updateInputs(.set(InputSettingsUpdate(screenVideo: .set(.enabled(true))))) { _ in }
+      self.client.updateInputs(.set(InputSettingsUpdate(screenVideo: .set(.enabled(true))))) { result in
+        self.hop {
+          switch result {
+          case .success:
+            self.finishScreenShareWait(self.snapshot(), nil)
+          case .failure(let error):
+            self.finishScreenShareWait(nil, wireError(code: "daily", message: describe(error)))
+          }
+        }
+      }
     }
   }
 
   nonisolated func callClientDidDetectEndOfSystemBroadcast(_ callClient: CallClient) {
     hop {
+      self.broadcastLive = false
       self.emit("systemBroadcastStopped", [:])
-      self.client.updateInputs(.set(InputSettingsUpdate(screenVideo: .set(.enabled(false))))) { _ in }
+      self.client.updateInputs(.set(InputSettingsUpdate(screenVideo: .set(.enabled(false))))) { result in
+        self.hop {
+          let wait = self.stopWait
+          self.stopWait = nil
+          switch result {
+          case .success:
+            wait?(self.snapshot(), nil)
+          case .failure(let error):
+            wait?(nil, wireError(code: "daily", message: describe(error)))
+          }
+        }
+      }
     }
   }
 }
@@ -995,13 +1167,15 @@ private func recordingModeName(_ mode: RecordingMode) -> String {
 }
 
 private func mediaSubscriptionJson(_ media: MediaSubscriptionSettings) -> [String: String] {
-  [
-    "camera": media.camera.subscriptionState.rawValue,
-    "microphone": media.microphone.subscriptionState.rawValue,
-  ]
+  subscriptionMediaMap(
+    camera: media.camera.subscriptionState.rawValue,
+    microphone: media.microphone.subscriptionState.rawValue,
+    screenVideo: media.screenVideo.subscriptionState.rawValue,
+    screenAudio: media.screenAudio.subscriptionState.rawValue
+  )
 }
 
-private func jsonObject(_ raw: String) -> [String: Any] {
+func jsonObject(_ raw: String) -> [String: Any] {
   guard let data = raw.data(using: .utf8),
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
     return [:]
@@ -1076,7 +1250,7 @@ private func participantJson(_ participant: Participant) -> [String: Any] {
     "userName": participant.info.username ?? NSNull(),
   ]
   var body: [String: Any] = [
-    "id": participant.id.uuidString,
+    "id": normalizeParticipantId(participant.id.uuidString),
     "info": info,
   ]
   if let media = participant.media {
@@ -1094,7 +1268,7 @@ private func participantJson(_ participant: Participant) -> [String: Any] {
 
 private func participantsJson(_ participants: Participants) -> [String: Any] {
   var all: [String: Any] = [:]
-  participants.all.forEach { all[$0.key.uuidString] = participantJson($0.value) }
+  participants.all.forEach { all[normalizeParticipantId($0.key.uuidString)] = participantJson($0.value) }
   return ["local": participantJson(participants.local), "all": all]
 }
 

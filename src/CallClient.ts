@@ -1,15 +1,19 @@
+import {DailyCallError, toDailyCallError} from './errors';
+import {unwrapWire} from './contract/wire';
 import {
   getNativeDailyCallClientModule,
   subscribeDailyAudioLevels,
   subscribeDailyCallClientEvents,
   subscribeDailyRemoteAudioLevels,
 } from './NitroDailyCallClient';
+import {nextRevision, shouldApplyRevision} from './session/applyRevision';
 import type {
   AvailableDevices,
   CallClientEventMap,
   CallClientEventName,
   CallState,
   ClientSettingsUpdate,
+  CreateOptions,
   InputSettingsPatch,
   IceConfig,
   InputSettings,
@@ -26,6 +30,7 @@ import type {
   SubscriptionProfiles,
   SubscriptionsByParticipant,
   SubscriptionMediaState,
+  SystemCallJoinOptions,
   TrackSubscriptionState,
   TranscriptionSettings,
 } from './types';
@@ -44,19 +49,35 @@ const emptyPublishing = (): PublishingSettings => ({
   screenVideo: {isPublishing: false},
 });
 
+const emptyParticipants = (): Participants => ({local: null, all: {}});
+
 export class CallClient {
-  static async create(): Promise<CallClient> {
+  static async create(options?: CreateOptions): Promise<CallClient> {
+    if (options?.systemCall || options?.notification) {
+      await getNativeDailyCallClientModule().perform(
+        0,
+        'configureRuntime',
+        JSON.stringify({
+          systemCall: options.systemCall ?? null,
+          notification: options.notification ?? null,
+        }),
+      );
+    }
     const clientId = await getNativeDailyCallClientModule().createClient();
-    const client = new CallClient(clientId);
+    const client = new CallClient(clientId, Boolean(options?.systemCall));
     await client.seedFromNative();
     return client;
   }
 
   private readonly clientId: number;
+  private readonly systemCallEnabled: boolean;
   private destroyed = false;
   private performGeneration = 0;
+  private lifecycleToken = 0;
+  private lifecycle: Promise<void> = Promise.resolve();
+  private lastRev = 0;
   private callStateValue: CallState = 'initialized';
-  private participantsValue: Participants = {local: null, all: {}};
+  private participantsValue: Participants = emptyParticipants();
   private countsValue: ParticipantCounts = {present: 0, hidden: 0};
   private inputsValue: InputSettings = emptyInputs();
   private publishingValue: PublishingSettings = emptyPublishing();
@@ -74,18 +95,25 @@ export class CallClient {
   private subscriptionsValue: SubscriptionsByParticipant = {};
   private subscriptionProfilesValue: SubscriptionProfiles = {};
   private readonly listeners = new Map<string, Set<Handler<never>>>();
+  private readonly cacheListeners = new Set<() => void>();
   private readonly subscription;
   private readonly audioLevels;
   private readonly remoteAudioLevels;
 
-  private constructor(clientId: number) {
+  private constructor(clientId: number, systemCallEnabled = false) {
+    this.systemCallEnabled = systemCallEnabled;
     this.clientId = clientId;
     this.subscription = subscribeDailyCallClientEvents(event => {
       if (this.destroyed || event.clientId !== this.clientId || event.payload == null) {
         return;
       }
-      this.applyEvent(event.type as CallClientEventName, event.payload);
-      this.emit(event.type, event.payload);
+      const wire = unwrapWire(event.payload);
+      if (!this.applyRevision(wire.rev)) {
+        return;
+      }
+      this.applyEvent(event.type as CallClientEventName, wire.data);
+      this.emit(event.type, wire.data);
+      this.notify();
     });
     this.audioLevels = subscribeDailyAudioLevels(level => {
       if (this.destroyed || level.clientId !== this.clientId || level.participantId) {
@@ -103,6 +131,14 @@ export class CallClient {
 
   get id(): number {
     return this.clientId;
+  }
+
+  /** Cache subscribers for useSyncExternalStore. Fires after a newer revision is applied. */
+  subscribe(listener: () => void): () => void {
+    this.cacheListeners.add(listener);
+    return () => {
+      this.cacheListeners.delete(listener);
+    };
   }
 
   callState(): CallState {
@@ -173,30 +209,36 @@ export class CallClient {
     this.listeners.get(event)?.delete(handler as Handler<never>);
   }
 
-  async join(options: JoinOptions): Promise<void> {
-    const generation = this.performGeneration;
-    const result = await this.perform('join', {
-      url: options.url,
-      token: options.token ?? null,
-      clientSettings: options.clientSettings ?? null,
-    });
-    if (!this.shouldApplyPerformResult(generation)) {
-      return;
+  join(options: JoinOptions): Promise<void> {
+    if (options.systemCall && !this.systemCallEnabled) {
+      return Promise.reject(
+        new DailyCallError('systemCallDisabled', 'System call integration is not enabled'),
+      );
     }
-    this.absorbSnapshot(result);
+    const token = ++this.lifecycleToken;
+    return this.enqueueLifecycle(async () => {
+      const result = await this.perform('join', {
+        url: options.url,
+        token: options.token ?? null,
+        clientSettings: options.clientSettings ?? null,
+        systemCall: options.systemCall ?? null,
+      });
+      if (!this.isLifecycleCurrent(token)) {
+        return;
+      }
+      this.absorbIfNewer(result);
+    });
   }
 
-  async leave(): Promise<void> {
-    const generation = this.performGeneration;
-    await this.perform('leave', {});
-    if (!this.shouldApplyPerformResult(generation)) {
-      return;
-    }
-    const snapshot = await this.perform('snapshot', {});
-    if (!this.shouldApplyPerformResult(generation)) {
-      return;
-    }
-    this.applyLeaveSnapshot(snapshot);
+  leave(): Promise<void> {
+    const token = ++this.lifecycleToken;
+    return this.enqueueLifecycle(async () => {
+      const result = await this.perform('leave', {});
+      if (!this.isLifecycleCurrent(token)) {
+        return;
+      }
+      this.absorbIfNewer(result);
+    });
   }
 
   release(): void {
@@ -205,76 +247,63 @@ export class CallClient {
     }
     this.destroyed = true;
     this.performGeneration += 1;
+    this.lifecycleToken += 1;
     this.subscription.remove();
     this.audioLevels.remove();
     this.remoteAudioLevels.remove();
+    this.cacheListeners.clear();
     getNativeDailyCallClientModule().destroyClient(this.clientId);
   }
 
   callConfigFor(url: string, token?: string): Promise<CallConfiguration> {
-    return this.perform('callConfigFor', {url, token: token ?? null}).then(
-      result => result as CallConfiguration,
-    );
+    return this.perform('callConfigFor', {url, token: token ?? null}).then(result => {
+      const wire = unwrapWire(result);
+      return wire.data as CallConfiguration;
+    });
   }
 
   setUserName(userName: string): Promise<void> {
-    return this.perform('setUserName', {userName}).then(() => undefined);
+    return this.mutate('setUserName', {userName});
   }
 
   setProxyUrl(proxyUrl: string | null): Promise<void> {
-    return this.perform('setProxyUrl', {proxyUrl}).then(() => undefined);
+    return this.mutate('setProxyUrl', {proxyUrl});
   }
 
   setIceConfig(iceConfig: IceConfig | null): Promise<void> {
-    return this.perform('setIceConfig', {iceConfig}).then(() => undefined);
+    return this.mutate('setIceConfig', {iceConfig});
   }
 
-  setInputsEnabled(options: {
-    camera?: boolean;
-    microphone?: boolean;
-  }): Promise<void> {
-    return this.perform('setInputsEnabled', options).then(() => undefined);
+  setInputsEnabled(options: {camera?: boolean; microphone?: boolean}): Promise<void> {
+    return this.mutate('setInputsEnabled', options);
   }
 
   updateInputs(update: InputSettingsPatch): Promise<void> {
-    return this.perform('updateInputs', update).then(() => undefined);
+    return this.mutate('updateInputs', update);
   }
 
-  setIsPublishing(options: {
-    camera?: boolean;
-    microphone?: boolean;
-  }): Promise<void> {
-    return this.perform('setIsPublishing', options).then(() => undefined);
+  setIsPublishing(options: {camera?: boolean; microphone?: boolean}): Promise<void> {
+    return this.mutate('setIsPublishing', options);
   }
 
   setCameraTorch(enabled: boolean): Promise<void> {
-    return this.perform('setCameraTorch', {enabled}).then(() => undefined);
+    return this.mutate('setCameraTorch', {enabled});
   }
 
   setCameraZoom(ratio: number): Promise<void> {
-    return this.perform('setCameraZoom', {ratio}).then(() => undefined);
+    return this.mutate('setCameraZoom', {ratio});
   }
 
   setAudioDevice(deviceId: string): Promise<void> {
-    return this.perform('setAudioDevice', {deviceId}).then(() => undefined);
+    return this.mutate('setAudioDevice', {deviceId});
   }
 
-  setSubscriptionState(
-    participantId: string,
-    media: SubscriptionMediaState,
-  ): Promise<void> {
-    return this.perform('setSubscriptionState', {participantId, ...media}).then(
-      () => undefined,
-    );
+  setSubscriptionState(participantId: string, media: SubscriptionMediaState): Promise<void> {
+    return this.mutate('setSubscriptionState', {participantId, ...media});
   }
 
-  setSubscriptionProfile(
-    participantId: string,
-    profile: TrackSubscriptionState,
-  ): Promise<void> {
-    return this.perform('setSubscriptionProfile', {participantId, profile}).then(
-      () => undefined,
-    );
+  setSubscriptionProfile(participantId: string, profile: TrackSubscriptionState): Promise<void> {
+    return this.mutate('setSubscriptionProfile', {participantId, profile});
   }
 
   updatePermissions(
@@ -286,9 +315,7 @@ export class CallClient {
       >;
     },
   ): Promise<void> {
-    return this.perform('updatePermissions', {participantId, ...permissions}).then(
-      () => undefined,
-    );
+    return this.mutate('updatePermissions', {participantId, ...permissions});
   }
 
   updateRemoteParticipants(
@@ -299,50 +326,45 @@ export class CallClient {
       const {id, ...rest} = update;
       payload[id] = rest;
     }
-    return this.perform('updateRemoteParticipants', payload).then(() => undefined);
+    return this.mutate('updateRemoteParticipants', payload);
   }
 
   ejectRemoteParticipants(ids: string[]): Promise<void> {
-    return this.perform('ejectRemoteParticipants', {ids}).then(() => undefined);
+    return this.mutate('ejectRemoteParticipants', {ids});
   }
 
   sendAppMessage(message: string, to?: string): Promise<void> {
-    return this.perform('sendAppMessage', {
-      message,
-      to: to ?? null,
-    }).then(() => undefined);
+    return this.mutate('sendAppMessage', {message, to: to ?? null});
   }
 
-  startScreenShare(): Promise<void> {
-    return this.perform('startScreenShare', {}).then(() => undefined);
+  startScreenShare(options?: {title?: string; text?: string}): Promise<void> {
+    return this.mutate('startScreenShare', options ?? {});
   }
 
   stopScreenShare(): Promise<void> {
-    return this.perform('stopScreenShare', {}).then(() => undefined);
+    return this.mutate('stopScreenShare', {});
   }
 
   startRecording(options?: RecordingStartOptions): Promise<{streamId: string}> {
-    return this.perform('startRecording', options ?? {}).then(
-      result => result as {streamId: string},
-    );
+    return this.perform('startRecording', options ?? {}).then(result => {
+      const wire = unwrapWire(result);
+      return wire.data as {streamId: string};
+    });
   }
 
   stopRecording(streamId?: string): Promise<void> {
-    return this.perform('stopRecording', {streamId: streamId ?? null}).then(
-      () => undefined,
-    );
+    return this.mutate('stopRecording', {streamId: streamId ?? null});
   }
 
   startLiveStream(options: LiveStreamStartOptions): Promise<{streamId: string}> {
-    return this.perform('startLiveStream', options).then(
-      result => result as {streamId: string},
-    );
+    return this.perform('startLiveStream', options).then(result => {
+      const wire = unwrapWire(result);
+      return wire.data as {streamId: string};
+    });
   }
 
   stopLiveStream(streamId?: string): Promise<void> {
-    return this.perform('stopLiveStream', {streamId: streamId ?? null}).then(
-      () => undefined,
-    );
+    return this.mutate('stopLiveStream', {streamId: streamId ?? null});
   }
 
   addLiveStreamingEndpoints(options: {
@@ -350,70 +372,121 @@ export class CallClient {
     preconfigured?: string[];
     rtmpUrls?: string[];
   }): Promise<void> {
-    return this.perform('addLiveStreamingEndpoints', options).then(
-      () => undefined,
-    );
+    return this.mutate('addLiveStreamingEndpoints', options);
+  }
+
+  removeLiveStreamingEndpoints(options: {
+    streamId?: string;
+    preconfigured?: string[];
+  }): Promise<void> {
+    return this.mutate('removeLiveStreamingEndpoints', options);
   }
 
   startTranscription(settings?: TranscriptionSettings): Promise<void> {
-    return this.perform('startTranscription', settings ?? {}).then(
-      () => undefined,
-    );
+    return this.mutate('startTranscription', settings ?? {});
   }
 
   stopTranscription(): Promise<void> {
-    return this.perform('stopTranscription', {}).then(() => undefined);
+    return this.mutate('stopTranscription', {});
   }
 
   startLocalAudioLevelObserver(intervalMs?: number): Promise<void> {
-    return this.perform('startLocalAudioLevelObserver', {
-      intervalMs: intervalMs ?? 0,
-    }).then(() => undefined);
+    return this.mutate('startLocalAudioLevelObserver', {intervalMs: intervalMs ?? 0});
   }
 
   stopLocalAudioLevelObserver(): Promise<void> {
-    return this.perform('stopLocalAudioLevelObserver', {}).then(() => undefined);
+    return this.mutate('stopLocalAudioLevelObserver', {});
   }
 
   startRemoteParticipantsAudioLevelObserver(intervalMs?: number): Promise<void> {
-    return this.perform('startRemoteParticipantsAudioLevelObserver', {
+    return this.mutate('startRemoteParticipantsAudioLevelObserver', {
       intervalMs: intervalMs ?? 0,
-    }).then(() => undefined);
+    });
   }
 
   stopRemoteParticipantsAudioLevelObserver(): Promise<void> {
-    return this.perform('stopRemoteParticipantsAudioLevelObserver', {}).then(
-      () => undefined,
-    );
+    return this.mutate('stopRemoteParticipantsAudioLevelObserver', {});
+  }
+
+  reportIncomingCall(options: SystemCallJoinOptions & {callId: string; url?: string; token?: string}): Promise<void> {
+    if (!this.systemCallEnabled) {
+      return Promise.reject(
+        new DailyCallError('systemCallDisabled', 'System call integration is not enabled'),
+      );
+    }
+    return this.mutate('reportIncomingCall', options);
   }
 
   private async seedFromNative(): Promise<void> {
-    try {
-      const result = await this.perform('snapshot', {});
-      this.absorbSnapshot(result);
-    } catch {
-      // Native snapshot is best-effort during construction.
-    }
+    const result = await this.perform('snapshot', {});
+    this.absorbIfNewer(result);
   }
 
-  private shouldApplyPerformResult(generation: number): boolean {
-    return !this.destroyed && generation === this.performGeneration;
+  private enqueueLifecycle(fn: () => Promise<void>): Promise<void> {
+    const run = this.lifecycle.then(fn, fn);
+    this.lifecycle = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private isLifecycleCurrent(token: number): boolean {
+    return !this.destroyed && token === this.lifecycleToken;
+  }
+
+  private applyRevision(rev: number | null): boolean {
+    if (!shouldApplyRevision(rev, this.lastRev)) {
+      return false;
+    }
+    this.lastRev = nextRevision(rev, this.lastRev);
+    return true;
+  }
+
+  private absorbIfNewer(result: unknown): void {
+    const wire = unwrapWire(result);
+    if (!this.applyRevision(wire.rev)) {
+      return;
+    }
+    this.absorbSnapshot(wire.data);
+    this.notify();
+  }
+
+  private async mutate(action: string, payload: unknown): Promise<void> {
+    const result = await this.perform(action, payload);
+    this.absorbIfNewer(result);
   }
 
   private async perform(action: string, payload: unknown): Promise<unknown> {
     if (this.destroyed) {
-      throw new Error('CallClient has been released');
+      throw new DailyCallError('released', 'CallClient has been released');
     }
     const generation = this.performGeneration;
-    const json = await getNativeDailyCallClientModule().perform(
-      this.clientId,
-      action,
-      JSON.stringify(payload ?? {}),
-    );
-    if (this.destroyed || generation !== this.performGeneration) {
-      throw new Error('CallClient has been released');
+    try {
+      const json = await getNativeDailyCallClientModule().perform(
+        this.clientId,
+        action,
+        JSON.stringify(payload ?? {}),
+      );
+      if (this.destroyed || generation !== this.performGeneration) {
+        throw new DailyCallError('released', 'CallClient has been released');
+      }
+      return json ? JSON.parse(json) : {};
+    } catch (caught) {
+      throw toDailyCallError(caught);
     }
-    return json ? JSON.parse(json) : {};
+  }
+
+  private notify(): void {
+    this.cacheListeners.forEach(listener => {
+      try {
+        listener();
+      } catch (caught) {
+        queueMicrotask(() => {
+          throw caught;
+        });
+      }
+    });
   }
 
   private emit(type: string, payload: unknown): void {
@@ -421,7 +494,15 @@ export class CallClient {
     if (!handlers) {
       return;
     }
-    handlers.forEach(handler => handler(payload as never));
+    handlers.forEach(handler => {
+      try {
+        handler(payload as never);
+      } catch (caught) {
+        queueMicrotask(() => {
+          throw caught;
+        });
+      }
+    });
   }
 
   private applyEvent(type: CallClientEventName, payload: unknown): void {
@@ -433,9 +514,7 @@ export class CallClient {
       case 'participantUpdated': {
         const participant = payload as Participant;
         this.participantsValue = {
-          local: participant.info.isLocal
-            ? participant
-            : this.participantsValue.local,
+          local: participant.info.isLocal ? participant : this.participantsValue.local,
           all: {...this.participantsValue.all, [participant.id]: participant},
         };
         break;
@@ -445,9 +524,7 @@ export class CallClient {
         const all = {...this.participantsValue.all};
         delete all[left.participant.id];
         this.participantsValue = {
-          local: left.participant.info.isLocal
-            ? left.participant
-            : this.participantsValue.local,
+          local: left.participant.info.isLocal ? left.participant : this.participantsValue.local,
           all,
         };
         break;
@@ -456,8 +533,7 @@ export class CallClient {
         this.countsValue = payload as ParticipantCounts;
         break;
       case 'activeSpeakerChanged':
-        this.activeSpeakerValue = (payload as {participant: Participant | null})
-          .participant;
+        this.activeSpeakerValue = (payload as {participant: Participant | null}).participant;
         break;
       case 'inputsUpdated':
         this.inputsValue = payload as InputSettings;
@@ -467,6 +543,9 @@ export class CallClient {
         break;
       case 'availableDevicesUpdated':
         this.devicesValue = payload as AvailableDevices;
+        break;
+      case 'audioDeviceUpdated':
+        this.audioDeviceValue = (payload as {deviceId: string | null}).deviceId;
         break;
       case 'networkStatsUpdated':
         this.networkStatsValue = payload as NetworkStats;
@@ -488,23 +567,6 @@ export class CallClient {
     }
   }
 
-  private applyLeaveSnapshot(result: unknown): void {
-    const snapshot = result as {
-      callState?: CallState;
-      participants?: Participants;
-      participantCounts?: ParticipantCounts;
-    };
-    if (snapshot.callState) {
-      this.callStateValue = snapshot.callState;
-    }
-    if (snapshot.participants) {
-      this.participantsValue = snapshot.participants;
-    }
-    if (snapshot.participantCounts) {
-      this.countsValue = snapshot.participantCounts;
-    }
-  }
-
   private absorbSnapshot(result: unknown): void {
     const snapshot = result as {
       callState?: CallState;
@@ -514,6 +576,12 @@ export class CallClient {
       publishing?: PublishingSettings;
       availableDevices?: AvailableDevices;
       audioDevice?: string | null;
+      activeSpeaker?: Participant | null;
+      networkStats?: NetworkStats | null;
+      localAudioLevel?: number;
+      remoteParticipantsAudioLevel?: {[id: string]: number};
+      subscriptions?: SubscriptionsByParticipant;
+      subscriptionProfiles?: SubscriptionProfiles;
     };
     if (snapshot.callState) {
       this.callStateValue = snapshot.callState;
@@ -536,5 +604,39 @@ export class CallClient {
     if (snapshot.audioDevice !== undefined) {
       this.audioDeviceValue = snapshot.audioDevice;
     }
+    if (snapshot.activeSpeaker !== undefined) {
+      this.activeSpeakerValue = snapshot.activeSpeaker;
+    }
+    if (snapshot.networkStats !== undefined) {
+      this.networkStatsValue = snapshot.networkStats;
+    }
+    if (snapshot.localAudioLevel !== undefined) {
+      this.localAudioLevelValue = snapshot.localAudioLevel;
+    }
+    if (snapshot.remoteParticipantsAudioLevel !== undefined) {
+      this.remoteAudioLevelsValue = snapshot.remoteParticipantsAudioLevel;
+    }
+    if (snapshot.subscriptions) {
+      this.subscriptionsValue = snapshot.subscriptions;
+    }
+    if (snapshot.subscriptionProfiles) {
+      this.subscriptionProfilesValue = snapshot.subscriptionProfiles;
+    }
+    if (snapshot.callState === 'left') {
+      if (snapshot.activeSpeaker === undefined) {
+        this.activeSpeakerValue = null;
+      }
+      if (snapshot.networkStats === undefined) {
+        this.networkStatsValue = null;
+      }
+      if (snapshot.localAudioLevel === undefined) {
+        this.localAudioLevelValue = 0;
+      }
+      if (snapshot.remoteParticipantsAudioLevel === undefined) {
+        this.remoteAudioLevelsValue = {};
+      }
+    }
   }
 }
+
+export type {SystemCallJoinOptions};

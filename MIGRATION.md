@@ -47,7 +47,7 @@ cd ios && pod install
 
 That adds the broadcast upload extension and an App Group of `group.<bundle id>`. Confirm the App Group for that bundle id in Signing & Capabilities. The command also adds `DailySystemBroadcast` to the extension target only.
 
-`Info.plist` is unchanged: `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, and `UIBackgroundModes` = `voip`.
+`Info.plist` still needs `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. Use the `audio` background mode for an ordinary call. Add `voip` only when this app opts into `enableSystemCall`.
 
 ### Android
 
@@ -66,7 +66,7 @@ npm install react-native-daily-core
 cd ios && pod install
 ```
 
-Rebuild both apps. The config plugin is optional and only applies to Expo prebuild. In a vanilla app, set `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, and `UIBackgroundModes` = `voip` in `Info.plist` yourself. The Android library manifest merges the call permissions.
+Rebuild both apps. The config plugin is optional and only applies to Expo prebuild. In a vanilla app, set `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, and `UIBackgroundModes` = `audio` yourself. Add `voip` only if you enable the system-call integration. The Android library manifest merges the camera, microphone, and media-projection permissions. It does not add a phone-call service unless the plugin flag is on.
 
 **Expo app.** Add the config plugin in `app.json` (or `app.config.js`):
 
@@ -90,7 +90,7 @@ Add the library path to Metro **`watchFolders`** when it lives outside the app r
 
 ### Expo config plugin (managed / prebuild)
 
-`@daily-co/config-plugin-rn-daily-js` configured the WebRTC stack and the old screen-share extension. Do not use it with this package. The config plugin shipped here is `app.plugin.js`. It adds the camera and microphone usage strings, the iOS `voip` background mode, and the Android call permissions.
+`@daily-co/config-plugin-rn-daily-js` configured the WebRTC stack and the old screen-share extension. Do not use it with this package. The config plugin shipped here is `app.plugin.js`. It adds the camera and microphone usage strings and the iOS `audio` background mode. `enableScreenShare` adds the broadcast upload extension. `enableSystemCall` is the only option that adds `voip`, `MANAGE_OWN_CALLS`, and the Telecom foreground service.
 
 ## What you import
 
@@ -210,7 +210,7 @@ These events are gone because the feature is gone: `loading`, `loaded`, `load-at
 | `localAudio()` / `localVideo()` | `inputs().microphone.isEnabled` / `inputs().camera.isEnabled` |
 | `localScreenVideo()` / `localScreenAudio()` | `inputs().screenVideo` and `publishing().screenVideo` |
 | `updateInputSettings` | `setInputsEnabled` or `updateInputs` |
-| `updateSendSettings` / `getSendSettings` | `setIsPublishing` / `updatePublishing` / `publishing()` |
+| `updateSendSettings` / `getSendSettings` | `setIsPublishing` / `publishing()` |
 | `updateReceiveSettings` / `getReceiveSettings` | `setSubscriptionState(participantId, {camera: 'unsubscribed'})` |
 | `setSubscribeToTracksAutomatically` | removed. Set each participant with `setSubscriptionState` or `setSubscriptionProfile`. |
 | `startScreenShare` / `stopScreenShare` | same names. `updateScreenShare` is removed. |

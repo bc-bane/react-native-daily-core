@@ -40,10 +40,10 @@ cd ios && pod install
 
 Rebuild the iOS and Android apps. Autolinking includes this package and its Nitro dependency. Set permissions in the app:
 
-- `Info.plist`: `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, and `UIBackgroundModes` = `voip` when audio should continue in the background
-- Android: the library manifest already merges camera, microphone, notification, and foreground-service permissions. On API 33+, request `POST_NOTIFICATIONS` at runtime if you want the ongoing-call notification while the app is in the background
+- `Info.plist`: `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`. The config plugin adds the `audio` background mode so an active call can keep playing. It adds `voip` only when `enableSystemCall` is true. A fully muted call can still be suspended, because `audio` keeps the process alive only while the session is playing.
+- Android: the library manifest merges camera, microphone, notification, media-projection, and the meeting foreground service. It does not declare a phone-call service. On API 33+, request `POST_NOTIFICATIONS` at runtime if you want the ongoing-call notification. Declare the media-projection foreground service in the Play Console when you ship screen share.
 
-Screen sharing does not require the Daily native installation guides.
+Screen sharing does not require the Daily native installation guides. Expo apps turn it on with the config plugin: `["react-native-daily-core", { "enableScreenShare": true }]`. `enableSystemCall: true` is the only path that adds CallKit, `voip`, `MANAGE_OWN_CALLS`, and the Telecom service.
 
 On Android, call `startScreenShare()` while the app is in the foreground. This package merges the media-projection permission and foreground service, and it handles the capture permission result.
 
@@ -54,7 +54,7 @@ npx react-native-daily-core setup-ios-screen-share
 cd ios && pod install
 ```
 
-The command adds a `DailyScreenCaptureExtension` target, an App Group of `group.<bundle id>`, and the Info.plist keys `startScreenShare()` reads. Confirm that App Group exists for the bundle id in Xcode (**Signing & Capabilities**) or the Apple Developer portal. Signing uses the development team already set on the app target. Then call `startScreenShare()`. On iOS the promise resolves when the system broadcast picker is shown; listen for `systemBroadcastStarted` to know capture actually began.
+The command adds a `DailyScreenCaptureExtension` target, an App Group of `group.<bundle id>` (pass `--app-group` to override it), and the Info.plist keys `startScreenShare()` reads. Re-running it does not overwrite a `SampleHandler` that already subclasses `DailyBroadcastSampleHandler`. Confirm that App Group exists for the bundle id in Xcode (**Signing & Capabilities**) or the Apple Developer portal. Signing uses the development team already set on the app target. Then call `startScreenShare()`. The promise resolves when the broadcast starts. Dismissing the picker without starting rejects the promise and emits `screenShareCanceled`. `stopScreenShare()` resolves when the system broadcast stops. If the upload extension cannot be finished from the app, the red status bar stays until the user ends it.
 
 Apps moving off `@daily-co/react-native-daily-js` should read [MIGRATION.md](MIGRATION.md). That package remains Daily's maintained React Native client.
 
@@ -85,15 +85,37 @@ await call.leave();
 call.release();
 ```
 
-For React Compiler–friendly function components, use `useCallState(call)` and `useParticipants(call)` instead of reading `call.callState()` or `call.participants()` during render.
+For React Compiler–friendly function components, use the `useSyncExternalStore` hooks (`useCallState`, `useParticipants`, `useInputs`, `usePublishing`, `useActiveSpeaker`, `useAvailableDevices`, `useNetworkStats`, `useSubscriptions`) instead of reading getters during render. Passing `null` returns the empty value for that hook.
 
-Native failures reject the promise with an `Error` message. Android screen share with no foreground activity rejects with `Screen share needs a foreground activity`.
+System-call UI is off unless the config plugin was built with `enableSystemCall` and the client was created with `systemCall`. `join({ systemCall })` and `reportIncomingCall` throw `systemCallDisabled` otherwise. `displayIncomingCall` is the Android entry an existing push handler calls first. The library reports the call and emits the VoIP token; the app still owns APNs and FCM credentials.
+
+```ts
+await CallClient.create({
+  systemCall: {
+    displayName: 'Acme',
+    supportsVideo: true,
+    includesCallsInRecents: true,
+    iconTemplate: 'CallkitIcon',
+  },
+});
+
+await call.join({
+  url,
+  token,
+  systemCall: {handle: 'Room', handleType: 'generic', hasVideo: true},
+});
+```
+
+`handleType` is `generic` for a room name. Use `phoneNumber` only for a real telephone number. A push that includes `url` and `token` joins inside the system audio callback, including when the app was killed. A push without a room fires `systemCallAnswered` and the app must `join` immediately; that path only works in the foreground.
+
+Native failures reject with `DailyCallError` (`code` and `message`). Android screen share denial rejects with `screenShareDenied`. A missing foreground activity rejects with `Screen share needs a foreground activity`.
 
 ## Exports
 
 - `CallClient` — call session (class)
 - `VideoView` — native video renderer
-- `useCallState`, `useParticipants`, `useRemoteParticipants` — React hooks over the cache
+- `useCallState`, `useParticipants`, `useRemoteParticipants`, `useInputs`, `usePublishing`, `useActiveSpeaker`, `useAvailableDevices`, `useNetworkStats`, `useSubscriptions` — React hooks over the cache
+- `DailyCallError`, `displayIncomingCall` — coded failures and the Android incoming-call entry point
 - Types in `src/types.ts` (re-exported from the package)
 
 `@daily-co/react-native-daily-js` APIs that are not here include `Daily.createCallObject`, `DailyMediaView`, `setLocalAudio`, and `setLocalVideo`. See [MIGRATION.md](MIGRATION.md).
@@ -110,7 +132,7 @@ Native parity: [iOS CallClient](https://reference-ios.daily.co/documentation/dai
 
 | API | Description |
 | --- | --- |
-| `CallClient.create()` | Creates the native client on the main thread, seeds the JavaScript cache from a snapshot, and returns `CallClient`. |
+| `CallClient.create(options?)` | Creates the native client, seeds the cache from a snapshot, and returns `CallClient`. `options.systemCall` opts that client into CallKit or Core-Telecom. `options.notification` sets the Android ongoing-call title, text, and icon. |
 
 ### Lifecycle and room
 
@@ -159,15 +181,15 @@ Native parity: [iOS CallClient](https://reference-ios.daily.co/documentation/dai
 | Method | Notes |
 | --- | --- |
 | `sendAppMessage(message, to?)` | `message` must already be JSON text (same as native). Optional `to` participant id; omit to broadcast. |
-| `startScreenShare()` | iOS: ReplayKit system picker after `setup-ios-screen-share`; use `systemBroadcastStarted` for when capture begins. Android: media projection prompt while the app is in the foreground; the promise resolves when sharing starts. |
-| `stopScreenShare()` | Android stops the projection foreground service when sharing ends. iOS disables the screen input in the call; the user stops the system broadcast from Control Center or the status bar, which emits `systemBroadcastStopped`. |
+| `startScreenShare({ title?, text? })` | Resolves when capture starts. iOS keeps the broadcast picker up until the broadcast starts or the user dismisses it. Android asks for the capture consent, starts the media-projection foreground service, then starts the Daily capture. Denial rejects. Title and text are the Android notification, defaulting to the English screen-share strings. |
+| `stopScreenShare()` | Resolves when capture has stopped. On iOS the promise waits for `systemBroadcastStopped`. The status bar can stay until the user ends the broadcast. |
 
 ### Recording, live streaming, transcription
 
 | Methods | Events |
 | --- | --- |
 | `startRecording`, `stopRecording` | `recordingStarted`, `recordingStopped`, `recordingError` |
-| `startLiveStream`, `stopLiveStream`, `addLiveStreamingEndpoints` | `liveStreamStarted`, `liveStreamStopped`, `liveStreamError`, `liveStreamWarning` |
+| `startLiveStream`, `stopLiveStream`, `addLiveStreamingEndpoints`, `removeLiveStreamingEndpoints` | `liveStreamStarted`, `liveStreamStopped`, `liveStreamError`, `liveStreamWarning` |
 | `startTranscription`, `stopTranscription` | `transcriptionStarted`, `transcriptionStopped`, `transcriptionMessage`, `transcriptionError` |
 
 ### Audio levels and network
@@ -178,7 +200,7 @@ Native parity: [iOS CallClient](https://reference-ios.daily.co/documentation/dai
 | `startRemoteParticipantsAudioLevelObserver(intervalMs?)`, `stopRemoteParticipantsAudioLevelObserver()` | Updates `remoteParticipantsAudioLevel()`. |
 | `localAudioLevel()`, `remoteParticipantsAudioLevel()` | Read latest values; do not push high-frequency levels into React state. |
 | `networkStats()` | `networkStatsUpdated` |
-| — | `networkConnectionStatusUpdated` carries a `description` string (encoded status). |
+| — | `networkConnectionStatusUpdated` is `{ status: string }`. |
 
 ### Events (`on` / `off`)
 
@@ -207,7 +229,7 @@ The native view refreshes when participant media changes. After `release()`, det
 
 ## Example
 
-`example/` is the manual test app: join, leave, local and remote video, microphone, and camera. It needs Node 22.13 or newer.
+`example/` is the manual test app: join, leave, local and remote video, microphone, and camera. Its config plugin sets `enableSystemCall`, and join reports the room to CallKit or Core-Telecom with a generic handle. It needs Node 22.13 or newer.
 
 ```bash
 cd example

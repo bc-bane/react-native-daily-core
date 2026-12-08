@@ -27,7 +27,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "jest",
+    "test": "jest && node --test scripts/ios-screen-share.test.js",
     "build": "rm -rf dist/ && tsc",
     "prepare": "npm run build",
     "nitrogen": "nitrogen",
@@ -67,6 +67,7 @@
     "nitrogen": "0.37.1",
     "react": "19.1.1",
     "react-native": "0.82.1",
+    "react-test-renderer": "^19.1.1",
     "ts-jest": "^29.2.5",
     "typescript": "^5.8.3"
   },

@@ -28,10 +28,11 @@ public class DailyOngoingMeetingForegroundService extends Service {
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_SUBTITLE = "subtitle";
     private static final String EXTRA_ICON_NAME = "icon_name";
+    private static final String EXTRA_TYPE = "foreground_type";
 
     public static Class<? extends Activity> activityClassToOpenFromNotification;
 
-    public static void start(Class<? extends Activity> activityClass, String title, String subtitle, String iconName, Context context) {
+    public static void start(Class<? extends Activity> activityClass, String title, String subtitle, String iconName, int foregroundType, Context context) {
         activityClassToOpenFromNotification = activityClass;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             createNotificationChannel(context);
@@ -40,6 +41,7 @@ public class DailyOngoingMeetingForegroundService extends Service {
         intent.putExtra(EXTRA_TITLE, title);
         intent.putExtra(EXTRA_SUBTITLE, subtitle);
         intent.putExtra(EXTRA_ICON_NAME, iconName);
+        intent.putExtra(EXTRA_TYPE, foregroundType);
         try {
             ContextCompat.startForegroundService(context, intent);
         } catch (SecurityException | IllegalStateException e) {
@@ -86,7 +88,12 @@ public class DailyOngoingMeetingForegroundService extends Service {
         PendingIntent pendingIntent = null;
         if (activityClassToOpenFromNotification != null) {
             Intent notificationIntent = new Intent(this, activityClassToOpenFromNotification);
-            pendingIntent = PendingIntent.getActivity(this, 0, notificationIntent, PendingIntent.FLAG_IMMUTABLE);
+            notificationIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            pendingIntent = PendingIntent.getActivity(
+                    this,
+                    0,
+                    notificationIntent,
+                    PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         }
 
         Notification notification = new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
@@ -101,20 +108,16 @@ public class DailyOngoingMeetingForegroundService extends Service {
                 .setOnlyAlertOnce(true)
                 .build();
 
+        int foregroundType = intent.getIntExtra(EXTRA_TYPE, 0);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                                | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && foregroundType != 0) {
+                startForeground(NOTIFICATION_ID, notification, foregroundType);
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
         } catch (SecurityException | IllegalStateException e) {
-            // SecurityException (Android 14+): camera/microphone service types require the app to be
-            // in the foreground. IllegalStateException covers ForegroundServiceStartNotAllowedException.
             Log.e(TAG, "Failed to promote service to foreground", e);
+            DailyClientRegistry.INSTANCE.onBackgroundServiceFailed(e.getMessage());
             stopSelf();
         }
 

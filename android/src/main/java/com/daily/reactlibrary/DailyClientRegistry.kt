@@ -71,21 +71,15 @@ internal fun interface RemoteAudioLevelsSink {
 }
 
 internal class OnceCallback(
-  private val handler: Handler,
   callback: (String?, String?) -> Unit,
 ) {
   private val callback = java.util.concurrent.atomic.AtomicReference(callback)
-  private val timeout = Runnable {
-    call(null, "CallClient action did not finish")
-  }
-
-  init {
-    handler.postDelayed(timeout, 30_000L)
-  }
 
   fun call(json: String?, error: String?) {
-    handler.removeCallbacks(timeout)
-    callback.getAndSet(null)?.invoke(json, error)
+    val coded = error?.let { raw ->
+      if (raw.trimStart().startsWith("{")) raw else wireError("daily", raw)
+    }
+    callback.getAndSet(null)?.invoke(json, coded)
   }
 }
 
@@ -154,7 +148,50 @@ internal object DailyClientRegistry {
     }
   }
 
+  private var adoptableClientId: Int? = null
+
+  fun existingClientId(): Int? = clients.keys.minOrNull()
+
+  fun clientForSystemJoin(): Int {
+    existingClientId()?.let { return it }
+    val id = createOnMain()
+    adoptableClientId = id
+    return id
+  }
+
+  fun localPublishing(): Pair<Boolean, Boolean> {
+    val client = clients[existingClientId()]?.client ?: return false to false
+    return client.publishing.camera.isPublishing to client.publishing.microphone.isPublishing
+  }
+
+  fun applyPublishing(camera: Boolean, microphone: Boolean) {
+    val clientId = existingClientId() ?: return
+    perform(clientId, "setIsPublishing", JSONObject().put("camera", camera).put("microphone", microphone)) { _, _ -> }
+  }
+
+  fun applySystemAudioDevice(deviceId: String) {
+    val clientId = existingClientId() ?: return
+    perform(clientId, "setAudioDevice", JSONObject().put("deviceId", deviceId)) { _, _ -> }
+  }
+
+  fun applySystemMute(microphoneEnabled: Boolean) {
+    val clientId = existingClientId() ?: return
+    perform(clientId, "setInputsEnabled", JSONObject().put("microphone", microphoneEnabled)) { _, _ -> }
+  }
+
+  fun emitSystemEvent(type: String, payload: JSONObject) {
+    main.post {
+      clients.values.firstOrNull()?.publishEvent(type, payload)
+    }
+  }
+
   fun createOnMain(): Int {
+    adoptableClientId?.let { id ->
+      if (clients.containsKey(id)) {
+        adoptableClientId = null
+        return id
+      }
+    }
     val id = nextId.getAndIncrement()
     val client = CallClient(appContext())
     val box = ClientBox(id, client)
@@ -224,7 +261,7 @@ internal object DailyClientRegistry {
   fun client(clientId: Int): CallClient? = clients[clientId]?.client
 
   fun startScreenShare(clientId: Int, intent: Intent, callback: (String?, String?) -> Unit) {
-    val once = OnceCallback(main, callback)
+    val once = OnceCallback(callback)
     val box = clients[clientId]
     if (box == null) {
       DailyRuntime.applicationContextOrNull()?.let { DailyScreenShareForegroundService.stop(it) }
@@ -254,7 +291,13 @@ internal object DailyClientRegistry {
   }
 
   fun perform(clientId: Int, action: String, payload: JSONObject, callback: (String?, String?) -> Unit) {
-    val once = OnceCallback(main, callback)
+    val once = OnceCallback(callback)
+    if (clientId == 0) {
+      main.post {
+        SystemCallCenter.perform(action, payload, once::call)
+      }
+      return
+    }
     main.post {
       val box = clients[clientId]
       if (box == null) {
@@ -269,19 +312,35 @@ internal object DailyClientRegistry {
     }
   }
 
+  fun onBackgroundServiceFailed(message: String?) {
+    main.post {
+      clients.values.forEach {
+        it.publishError("backgroundServiceFailed", message ?: "Foreground service failed to start")
+      }
+    }
+  }
+
   fun syncOngoingCall() {
     val context = DailyRuntime.applicationContextOrNull() ?: return
-    val joined = clients.values.any { it.client.callState() == CallState.joined }
-    if (!joined) {
+    if (SystemCallCenter.isActive()) {
+      DailyOngoingMeetingForegroundService.stop(context)
+      return
+    }
+    val joined = clients.values.filter { it.client.callState() == CallState.joined }
+    if (joined.isEmpty()) {
       DailyOngoingMeetingForegroundService.stop(context)
       return
     }
     val activity = DailyRuntime.currentActivity() ?: return
+    val camera = joined.any { it.client.inputs().camera.isEnabled }
+    val microphone = joined.any { it.client.inputs().microphone.isEnabled }
+    val notice = RuntimeConfig.notification
     DailyOngoingMeetingForegroundService.start(
       activity.javaClass,
-      "In a call",
-      "You're in a call. Tap to open it.",
-      null,
+      notice.title,
+      notice.text,
+      notice.iconName,
+      meetingForegroundTypeMask(camera, microphone),
       context,
     )
   }
@@ -294,18 +353,36 @@ private class ClientBox(
   private val clientId: Int,
   val client: CallClient,
 ) : CallClientListener {
+  private var revision = 0
+  private var activeSpeakerJson: Any = JSONObject.NULL
+  private var networkStatsJson: Any = JSONObject.NULL
   fun perform(action: String, payload: JSONObject, callback: (String?, String?) -> Unit) {
     when (action) {
       "join" -> join(payload, callback)
-      "leave" -> client.leave { finish(it.error?.msg, callback) { snapshot() } }
+      "leave" -> {
+        SystemCallCenter.requestLocalEnd()
+        client.leave {
+          if (it.error?.msg != null) {
+            finish(it.error?.msg, callback)
+          } else {
+            clearTransientState()
+            callback(snapshot(), null)
+          }
+        }
+      }
       "callConfigFor" -> callConfigFor(payload, callback)
       "setUserName" -> client.setUserName(payload.getString("userName")) { finish(it.error?.msg, callback) }
       "setProxyUrl" -> client.setProxyUrl(payload.optStringOrNull("proxyUrl")) { finish(it.error?.msg, callback) }
       "setIceConfig" -> client.setIceConfig(iceConfig(payload.optJSONObject("iceConfig"))) { finish(it.error?.msg, callback) }
-      "setInputsEnabled" -> client.setInputsEnabled(
-        camera = payload.optBooleanOrNull("camera"),
-        microphone = payload.optBooleanOrNull("microphone"),
-      ) { finish(it.error?.msg, callback) { snapshot() } }
+      "setInputsEnabled" -> {
+        if (payload.has("microphone")) {
+          SystemCallCenter.pushMicrophone(payload.getBoolean("microphone"))
+        }
+        client.setInputsEnabled(
+          camera = payload.optBooleanOrNull("camera"),
+          microphone = payload.optBooleanOrNull("microphone"),
+        ) { finish(it.error?.msg, callback) { snapshot() } }
+      }
       "updateInputs" -> updateInputs(payload, callback)
       "setIsPublishing" -> client.setIsPublishing(
         camera = payload.optBooleanOrNull("camera"),
@@ -313,7 +390,19 @@ private class ClientBox(
       ) { finish(it.error?.msg, callback) { snapshot() } }
       "setCameraTorch" -> client.setCameraTorch(payload.getBoolean("enabled")) { finish(it.error?.msg, callback) }
       "setCameraZoom" -> client.setCameraZoom(payload.getDouble("ratio")) { finish(it.error?.msg, callback) }
-      "setAudioDevice" -> client.setAudioDevice(payload.getString("deviceId")) { finish(it.error?.msg, callback) }
+      "setAudioDevice" -> {
+        val deviceId = payload.getString("deviceId")
+        SystemCallCenter.pushAudioDevice(deviceId)
+        client.setAudioDevice(deviceId) {
+          val error = it.error?.msg
+          if (error != null) {
+            callback(null, error)
+          } else {
+            emit("audioDeviceUpdated", JSONObject().put("deviceId", deviceId))
+            callback(snapshot(), null)
+          }
+        }
+      }
       "setSubscriptionState" -> setSubscription(payload, callback)
       "setSubscriptionProfile" -> client.setSubscriptionProfile(
         participantId(payload.getString("participantId")),
@@ -398,7 +487,32 @@ private class ClientBox(
     return if (changed) builder.build() else null
   }
 
+  fun publishError(code: String, message: String) {
+    emit("error", JSONObject().put("code", code).put("message", message))
+  }
+
+  fun publishEvent(type: String, payload: JSONObject) {
+    emit(type, payload)
+  }
+
   private fun join(payload: JSONObject, callback: (String?, String?) -> Unit) {
+    val system = payload.optJSONObject("systemCall")
+    if (system != null) {
+      SystemCallCenter.beginOutgoing(system) { ready, error ->
+        if (error != null) {
+          callback(null, error)
+        } else if (!ready) {
+          callback(null, wireError("systemCallEnded", "System call ended before audio started"))
+        } else {
+          joinDaily(payload, callback)
+        }
+      }
+      return
+    }
+    joinDaily(payload, callback)
+  }
+
+  private fun joinDaily(payload: JSONObject, callback: (String?, String?) -> Unit) {
     val token = payload.optStringOrNull("token")?.let { MeetingToken(it) }
     val settingsJson = payload.optJSONObject("clientSettings")
     val settings = settingsJson?.let {
@@ -409,7 +523,13 @@ private class ClientBox(
     }
     client.join(payload.getString("url"), token, settings, RequestListenerWithData { result ->
       val error = result.error?.msg
-      if (error != null) callback(null, error) else callback(snapshot(), null)
+      if (error != null) {
+        SystemCallCenter.reportFailed()
+        callback(null, error)
+      } else {
+        SystemCallCenter.reportConnected()
+        callback(snapshot(), null)
+      }
     })
   }
 
@@ -486,9 +606,16 @@ private class ClientBox(
     }
   }
 
+  private fun clearTransientState() {
+    activeSpeakerJson = JSONObject.NULL
+    networkStatsJson = JSONObject.NULL
+  }
+
   private fun snapshot(): String {
+    revision += 1
     val participants = client.participants()
     val json = JSONObject()
+    json.put("rev", revision)
     json.put("callState", client.callState().toJsValue())
     json.put("participants", participantsJson(participants.local, participants.all.values))
     json.put("participantCounts", countsJson(client.participantCounts()))
@@ -496,11 +623,17 @@ private class ClientBox(
     json.put("publishing", publishingJson(client.publishing()))
     json.put("availableDevices", devicesJson(client.availableDevices()))
     json.put("audioDevice", client.audioDevice() ?: JSONObject.NULL)
+    json.put("activeSpeaker", activeSpeakerJson)
+    json.put("networkStats", networkStatsJson)
+    json.put("localAudioLevel", 0)
+    json.put("remoteParticipantsAudioLevel", JSONObject())
     return json.toString()
   }
 
   private fun emit(type: String, payload: JSONObject) {
-    DailyClientRegistry.eventSink?.emit(clientId, type, payload.toString())
+    revision += 1
+    val wrapped = JSONObject().put("rev", revision).put("data", payload)
+    DailyClientRegistry.eventSink?.emit(clientId, type, wrapped.toString())
     if (type == "participantJoined" || type == "participantUpdated" || type == "participantLeft") {
       DailyClientRegistry.scheduleRefreshAll()
     }
@@ -522,7 +655,12 @@ private class ClientBox(
   }
 
   override fun onParticipantLeft(participant: Participant, reason: ParticipantLeftReason) {
-    emit("participantLeft", JSONObject().put("participant", participantJson(participant)).put("reason", reason.name))
+    emit(
+      "participantLeft",
+      JSONObject()
+        .put("participant", participantJson(participant))
+        .put("reason", normalizeLeaveReason(reason.name)),
+    )
   }
 
   override fun onParticipantCountsUpdated(newParticipantCounts: ParticipantCounts) {
@@ -530,7 +668,9 @@ private class ClientBox(
   }
 
   override fun onActiveSpeakerChanged(activeSpeaker: Participant?) {
-    emit("activeSpeakerChanged", JSONObject().put("participant", if (activeSpeaker == null) JSONObject.NULL else participantJson(activeSpeaker)))
+    val json: Any = if (activeSpeaker == null) JSONObject.NULL else participantJson(activeSpeaker)
+    activeSpeakerJson = json
+    emit("activeSpeakerChanged", JSONObject().put("participant", json))
   }
 
   override fun onInputsUpdated(inputSettings: InputSettings) {
@@ -550,7 +690,7 @@ private class ClientBox(
   }
 
   override fun onAppMessage(message: String, from: ParticipantId) {
-    emit("appMessage", JSONObject().put("message", appMessageText(message)).put("from", from.uuid.toString()))
+    emit("appMessage", JSONObject().put("message", appMessageText(message)).put("from", normalizeParticipantId(from.uuid.toString())))
   }
 
   override fun onAppMessageFromRestApi(message: String) {
@@ -558,14 +698,16 @@ private class ClientBox(
   }
 
   override fun onNetworkStatsUpdated(newNetworkStatistics: NetworkStats) {
-    emit("networkStatsUpdated", JSONObject()
+    val body = JSONObject()
       .put("quality", newNetworkStatistics.quality)
       .put("threshold", newNetworkStatistics.threshold.name)
-      .put("previousThreshold", newNetworkStatistics.previousThreshold?.name ?: JSONObject.NULL))
+      .put("previousThreshold", newNetworkStatistics.previousThreshold?.name ?: JSONObject.NULL)
+    networkStatsJson = body
+    emit("networkStatsUpdated", body)
   }
 
   override fun onNetworkConnectionStatusUpdated(status: NetworkConnectionStatusUpdate) {
-    emit("networkConnectionStatusUpdated", JSONObject().put("description", status.toString()))
+    emit("networkConnectionStatusUpdated", JSONObject().put("status", status.toString()))
   }
 
   override fun onLocalAudioLevel(audioLevel: Float) {
@@ -575,7 +717,7 @@ private class ClientBox(
   override fun onRemoteParticipantsAudioLevel(participantsAudioLevel: Map<ParticipantId, Float>) {
     val json = JSONObject()
     participantsAudioLevel.forEach { (id, level) ->
-      json.put(id.uuid.toString(), level.toDouble())
+      json.put(normalizeParticipantId(id.uuid.toString()), level.toDouble())
     }
     DailyClientRegistry.remoteAudioLevelsSink?.emit(clientId, json.toString())
   }
@@ -584,7 +726,7 @@ private class ClientBox(
     val json = JSONObject()
     subscriptions.forEach { (id, settings) ->
       json.put(
-        id.uuid.toString(),
+        normalizeParticipantId(id.uuid.toString()),
         JSONObject()
           .put("profile", settings.profile.id ?: JSONObject.NULL)
           .put("media", subscriptionMediaJson(settings.media)),
@@ -639,7 +781,7 @@ private class ClientBox(
 
   override fun onTranscriptionMessage(data: TranscriptionMessageData) {
     emit("transcriptionMessage", JSONObject()
-      .put("participantId", data.participantId.uuid.toString())
+      .put("participantId", normalizeParticipantId(data.participantId.uuid.toString()))
       .put("text", data.text)
       .put("timestamp", data.timestamp))
   }
@@ -826,7 +968,7 @@ private fun subscriptionMediaJson(media: MediaSubscriptionSettings) = JSONObject
 
 private fun participantsJson(local: Participant, all: Collection<Participant>): JSONObject {
   val allJson = JSONObject()
-  all.forEach { allJson.put(it.id.uuid.toString(), participantJson(it)) }
+  all.forEach { allJson.put(normalizeParticipantId(it.id.uuid.toString()), participantJson(it)) }
   return JSONObject().put("local", participantJson(local)).put("all", allJson)
 }
 
@@ -844,7 +986,7 @@ private fun participantJson(participant: Participant): JSONObject {
       .put("screenAudio", trackJson(it.screenAudio.state.name, it.screenAudio.subscribed.name))
   }
   return JSONObject()
-    .put("id", participant.id.uuid.toString())
+    .put("id", normalizeParticipantId(participant.id.uuid.toString()))
     .put("info", info)
     .put("media", media ?: JSONObject.NULL)
 }

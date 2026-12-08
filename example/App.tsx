@@ -30,7 +30,17 @@ function CallApp(): React.ReactElement {
   useEffect(() => {
     let active = true;
     let client: CallClient | null = null;
-    void CallClient.create()
+    void CallClient.create({
+      systemCall: {
+        displayName: 'Daily Example',
+        supportsVideo: true,
+        includesCallsInRecents: true,
+      },
+      notification: {
+        title: 'Daily Example',
+        text: "You're in a call. Tap to return.",
+      },
+    })
       .then(created => {
         if (!active) {
           created.release();
@@ -70,10 +80,16 @@ function CallApp(): React.ReactElement {
     try {
       await ensurePermissions();
       await call.setUserName(name.trim() || 'Guest');
+      const roomUrl = url.trim();
       await call.join({
-        url: url.trim(),
+        url: roomUrl,
         token: token.trim() || undefined,
         clientSettings: {camera: cameraOn, microphone: microphoneOn},
+        systemCall: {
+          handle: roomHandle(roomUrl),
+          handleType: 'generic',
+          hasVideo: cameraOn,
+        },
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -130,6 +146,11 @@ function CallApp(): React.ReactElement {
       onJoin={() => void join()}
     />
   );
+}
+
+function roomHandle(roomUrl: string): string {
+  const path = roomUrl.split('?')[0]?.split('/').filter(Boolean).pop();
+  return path || 'Daily';
 }
 
 const styles = StyleSheet.create({

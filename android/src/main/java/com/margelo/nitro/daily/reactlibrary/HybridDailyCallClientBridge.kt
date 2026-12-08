@@ -4,11 +4,12 @@ import com.daily.reactlibrary.AudioLevelSink
 import com.daily.reactlibrary.DailyClientRegistry
 import com.daily.reactlibrary.RemoteAudioLevelsSink
 import com.daily.reactlibrary.EventSink
-import com.daily.reactlibrary.OnceCallback
 import com.daily.reactlibrary.DailyRuntime
+import com.daily.reactlibrary.classifyScreenShareError
+import com.daily.reactlibrary.screenShareErrorCode
 import com.daily.reactlibrary.startScreenShareFromActivity
-import android.os.Handler
-import android.os.Looper
+import com.daily.reactlibrary.RuntimeConfig
+import com.daily.reactlibrary.wireError
 import com.facebook.proguard.annotations.DoNotStrip
 import com.margelo.nitro.core.Promise
 import java.util.concurrent.atomic.AtomicBoolean
@@ -17,14 +18,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
 
-private fun isScreenShareCancelled(error: String): Boolean {
-  return error == "Screen share permission was not granted" || error == "Screen share was cancelled"
-}
-
 @DoNotStrip
 class HybridDailyCallClientBridge : HybridDailyCallClientBridgeSpec() {
   private val listenerOwner = Any()
-  private val mainHandler = Handler(Looper.getMainLooper())
 
   override fun createClient(): Promise<Double> {
     return Promise.async {
@@ -47,6 +43,8 @@ class HybridDailyCallClientBridge : HybridDailyCallClientBridgeSpec() {
   override fun perform(clientId: Double, action: String, payloadJson: String): Promise<String> {
     val payload = if (payloadJson.isBlank()) JSONObject() else JSONObject(payloadJson)
     if (action == "startScreenShare") {
+      RuntimeConfig.screenShareTitle = payload.optString("title", RuntimeConfig.screenShareTitle)
+      RuntimeConfig.screenShareText = payload.optString("text", RuntimeConfig.screenShareText)
       val activity = DailyRuntime.currentActivity()
       if (activity == null) {
         return Promise.rejected(IllegalStateException("Screen share needs a foreground activity"))
@@ -57,26 +55,25 @@ class HybridDailyCallClientBridge : HybridDailyCallClientBridgeSpec() {
         if (!settled.compareAndSet(false, true)) {
           return@startScreenShareFromActivity
         }
-        mainHandler.post {
-          if (error == null || isScreenShareCancelled(error)) {
-            promise.resolve(json ?: "{}")
-          } else {
-            promise.reject(IllegalStateException(error))
-          }
+        if (error == null) {
+          promise.resolve(json ?: "{}")
+          return@startScreenShareFromActivity
         }
+        val outcome = classifyScreenShareError(error)
+        val code = screenShareErrorCode(outcome) ?: "screenShareFailed"
+        promise.reject(IllegalStateException(wireError(code, error)))
       }
       return promise
     }
     return Promise.async {
       suspendCoroutine { continuation ->
-        val once = OnceCallback(mainHandler) { json, error ->
+        DailyClientRegistry.perform(clientId.toInt(), action, payload) { json, error ->
           if (error != null) {
             continuation.resumeWithException(IllegalStateException(error))
           } else {
             continuation.resume(json ?: "{}")
           }
         }
-        DailyClientRegistry.perform(clientId.toInt(), action, payload, once::call)
       }
     }
   }

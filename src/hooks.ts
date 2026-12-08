@@ -1,57 +1,73 @@
-import {useEffect, useState} from 'react';
+import {useSyncExternalStore} from 'react';
 import type {CallClient} from './CallClient';
-import type {CallState, Participant, Participants} from './types';
+import type {
+  AvailableDevices,
+  CallState,
+  InputSettings,
+  NetworkStats,
+  Participant,
+  Participants,
+  PublishingSettings,
+  SubscriptionsByParticipant,
+} from './types';
+
+function useCallSnapshot<T>(call: CallClient | null, read: (client: CallClient) => T, empty: T): T {
+  return useSyncExternalStore(
+    onStoreChange => (call ? call.subscribe(onStoreChange) : () => undefined),
+    () => (call ? read(call) : empty),
+    () => (call ? read(call) : empty),
+  );
+}
+
+const emptyParticipants: Participants = {local: null, all: {}};
+const emptyInputs: InputSettings = {
+  camera: {isEnabled: false},
+  microphone: {isEnabled: false},
+  screenVideo: {isEnabled: false},
+};
+const emptyPublishing: PublishingSettings = {
+  camera: {isPublishing: false},
+  microphone: {isPublishing: false},
+  screenVideo: {isPublishing: false},
+};
+const emptyDevices: AvailableDevices = {camera: [], microphone: [], speaker: [], audio: []};
 
 /** Subscribe to call state for React Compiler–friendly function components. */
 export function useCallState(call: CallClient | null): CallState {
-  const [state, setState] = useState<CallState>(
-    () => call?.callState() ?? 'initialized',
-  );
-
-  useEffect(() => {
-    if (!call) {
-      return;
-    }
-    const refresh = () => setState(call.callState());
-    refresh();
-    call.on('callStateUpdated', refresh);
-    return () => {
-      call.off('callStateUpdated', refresh);
-    };
-  }, [call]);
-
-  return state;
+  return useCallSnapshot(call, client => client.callState(), 'initialized');
 }
 
 /** Subscribe to participants for React Compiler–friendly function components. */
 export function useParticipants(call: CallClient | null): Participants {
-  const [participants, setParticipants] = useState<Participants>(
-    () => call?.participants() ?? {local: null, all: {}},
-  );
-
-  useEffect(() => {
-    if (!call) {
-      return;
-    }
-    const refresh = () => setParticipants(call.participants());
-    refresh();
-    call.on('callStateUpdated', refresh);
-    call.on('participantJoined', refresh);
-    call.on('participantUpdated', refresh);
-    call.on('participantLeft', refresh);
-    return () => {
-      call.off('callStateUpdated', refresh);
-      call.off('participantJoined', refresh);
-      call.off('participantUpdated', refresh);
-      call.off('participantLeft', refresh);
-    };
-  }, [call]);
-
-  return participants;
+  return useCallSnapshot(call, client => client.participants(), emptyParticipants);
 }
 
 /** Remote participant list derived from {@link useParticipants}. */
 export function useRemoteParticipants(call: CallClient | null): Participant[] {
   const {all} = useParticipants(call);
-  return Object.values(all).filter(p => !p.info.isLocal);
+  return Object.values(all).filter(person => !person.info.isLocal);
+}
+
+export function useInputs(call: CallClient | null): InputSettings {
+  return useCallSnapshot(call, client => client.inputs(), emptyInputs);
+}
+
+export function usePublishing(call: CallClient | null): PublishingSettings {
+  return useCallSnapshot(call, client => client.publishing(), emptyPublishing);
+}
+
+export function useActiveSpeaker(call: CallClient | null): Participant | null {
+  return useCallSnapshot(call, client => client.activeSpeaker(), null);
+}
+
+export function useAvailableDevices(call: CallClient | null): AvailableDevices {
+  return useCallSnapshot(call, client => client.availableDevices(), emptyDevices);
+}
+
+export function useNetworkStats(call: CallClient | null): NetworkStats | null {
+  return useCallSnapshot(call, client => client.networkStats(), null);
+}
+
+export function useSubscriptions(call: CallClient | null): SubscriptionsByParticipant {
+  return useCallSnapshot(call, client => client.subscriptions(), {});
 }

@@ -59,9 +59,9 @@ public class DailyScreenShareForegroundService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notification notification = new NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-                .setContentTitle("Screen sharing")
-                .setContentText("Daily is sharing your screen.")
-                .setSmallIcon(android.R.drawable.presence_video_online)
+                .setContentTitle(RuntimeConfig.screenShareTitle)
+                .setContentText(RuntimeConfig.screenShareText)
+                .setSmallIcon(R.drawable.ic_daily_videocam_24dp)
                 .setOngoing(true)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)

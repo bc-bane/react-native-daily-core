@@ -29,15 +29,24 @@ class DailyVideoHostView(context: Context) : FrameLayout(context) {
   }
 
   fun clearTrack() {
+    appliedTrack = null
     videoView.track = null
   }
 
+  private var appliedTrack: co.daily.model.MediaStreamTrack? = null
+
   fun refresh() {
     if (clientId == 0 || participantId.isEmpty()) {
+      appliedTrack = null
       videoView.track = null
       return
     }
-    videoView.track = DailyClientRegistry.videoTrack(clientId, participantId, videoSource)
+    val track = DailyClientRegistry.videoTrack(clientId, participantId, videoSource)
+    if (appliedTrack === track) {
+      return
+    }
+    appliedTrack = track
+    videoView.track = track
   }
 
   fun setMirror(enabled: Boolean) {

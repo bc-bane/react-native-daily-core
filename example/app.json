@@ -14,8 +14,7 @@
       "package": "com.dailyexample"
     },
     "plugins": [
-      "react-native-daily-core",
-      "./plugins/withScreenShare",
+      ["react-native-daily-core", {"enableScreenShare": true, "enableSystemCall": true}],
       "expo-asset",
       "expo-font"
     ],

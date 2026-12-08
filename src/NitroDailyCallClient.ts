@@ -57,15 +57,20 @@ function ensureEventListener(): void {
     let payload: unknown = {};
     try {
       payload = event.payloadJson ? JSON.parse(event.payloadJson) : {};
-    } catch {
+    } catch (caught) {
+      queueMicrotask(() => {
+        throw caught;
+      });
       return;
     }
     const parsed = {clientId: event.clientId, type: event.type, payload};
     eventSubscribers.forEach(handler => {
       try {
         handler(parsed);
-      } catch {
-        // One subscriber must not drop the event for the others.
+      } catch (caught) {
+        queueMicrotask(() => {
+          throw caught;
+        });
       }
     });
   });

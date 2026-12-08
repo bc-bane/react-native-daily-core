@@ -62,3 +62,16 @@ All issues labeled `good-first-issue` are up for grabs. If you'd like to tackle 
 
 Hybrid Object specs live in `src/specs/*.nitro.ts`. After changing a spec, run `npm run nitrogen` (Node >= 22.13) and commit the updated `nitrogen/generated/` output.
 
+### Tests
+
+`npm test` runs the Jest suite and the Node tests for `scripts/ios-screen-share.js`.
+
+Native unit tests cover the extracted contract and do not link the Daily SDK:
+
+```bash
+cd native/DailyCoreContract && swift test
+cd android && ./gradlew testDebugUnitTest
+```
+
+The Android command runs from an app that includes this library, because the library project uses the React Native Gradle plugin from the host app. The JUnit sources live in `android/src/test`.
+
