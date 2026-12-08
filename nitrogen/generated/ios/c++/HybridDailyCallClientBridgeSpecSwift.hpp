@@ -18,6 +18,8 @@ namespace margelo::nitro::daily { struct DailyCallClientEvent; }
 namespace margelo::nitro::daily { class HybridDailyCustomVideoSourceSpec; }
 // Forward declaration of `HybridDailyCustomAudioSourceSpec` to properly resolve imports.
 namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
+// Forward declaration of `ArrayBufferHolder` to properly resolve imports.
+namespace NitroModules { class ArrayBufferHolder; }
 
 #include <NitroModules/Promise.hpp>
 #include <string>
@@ -26,6 +28,8 @@ namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
 #include <memory>
 #include "HybridDailyCustomVideoSourceSpec.hpp"
 #include "HybridDailyCustomAudioSourceSpec.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include <NitroModules/ArrayBufferHolder.hpp>
 
 #include "ReactNativeDailyCore-Swift-Cxx-Umbrella.hpp"
 
@@ -159,6 +163,14 @@ namespace margelo::nitro::daily {
     }
     inline std::shared_ptr<Promise<void>> removeCustomAudioTrack(double clientId, const std::string& name) override {
       auto __result = _swiftPart.removeCustomAudioTrack(std::forward<decltype(clientId)>(clientId), name);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<Promise<void>> captureVideoFrame(double clientId, const std::string& participantId, const std::string& videoSource, const std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>& onFrame) override {
+      auto __result = _swiftPart.captureVideoFrame(std::forward<decltype(clientId)>(clientId), participantId, videoSource, onFrame);
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }

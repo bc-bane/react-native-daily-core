@@ -9,8 +9,10 @@ import com.daily.reactlibrary.classifyScreenShareError
 import com.daily.reactlibrary.screenShareErrorCode
 import com.daily.reactlibrary.startScreenShareFromActivity
 import com.daily.reactlibrary.RuntimeConfig
+import com.daily.reactlibrary.bitmapToI420
 import com.daily.reactlibrary.wireError
 import com.facebook.proguard.annotations.DoNotStrip
+import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Promise
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
@@ -114,6 +116,50 @@ class HybridDailyCallClientBridge : HybridDailyCallClientBridgeSpec() {
     return customTrack { callback ->
       DailyClientRegistry.updateCustomAudioTrack(clientId.toInt(), name, audio.source(), callback)
     }
+  }
+
+  override fun captureVideoFrame(
+    clientId: Double,
+    participantId: String,
+    videoSource: String,
+    onFrame: (width: Double, height: Double, dataY: ArrayBuffer, dataU: ArrayBuffer, dataV: ArrayBuffer, strideY: Double, strideU: Double, strideV: Double, rotation: Double, timestampNs: Double) -> Unit,
+  ): Promise<Unit> {
+    val promise = Promise<Unit>()
+    DailyClientRegistry.postToMain {
+      val track = DailyClientRegistry.playableVideoTrack(clientId.toInt(), participantId, videoSource)
+      val context = DailyRuntime.applicationContextOrNull()
+      if (track == null || context == null) {
+        promise.reject(IllegalStateException(wireError("invalidFrame", "No playable video track")))
+        return@postToMain
+      }
+      val capturer = co.daily.capture.VideoTrackCapturerToBitmap(context)
+      capturer.track = track
+      capturer.captureFrame { bitmap ->
+        try {
+          val planes = bitmapToI420(bitmap)
+          onFrame(
+            planes.width.toDouble(),
+            planes.height.toDouble(),
+            ArrayBuffer.copy(planes.dataY),
+            ArrayBuffer.copy(planes.dataU),
+            ArrayBuffer.copy(planes.dataV),
+            planes.strideY.toDouble(),
+            planes.strideU.toDouble(),
+            planes.strideV.toDouble(),
+            0.0,
+            System.nanoTime().toDouble(),
+          )
+          promise.resolve(Unit)
+        } catch (error: Exception) {
+          promise.reject(IllegalStateException(wireError("invalidFrame", error.message ?: "Could not capture a video frame")))
+        } finally {
+          bitmap.recycle()
+          capturer.track = null
+          capturer.release()
+        }
+      }
+    }
+    return promise
   }
 
   override fun removeCustomAudioTrack(clientId: Double, name: String): Promise<Unit> {

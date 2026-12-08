@@ -19,6 +19,7 @@
 #include "JFunc_void_DailyCallClientEvent.hpp"
 #include "JFunc_void_double_double_std__string.hpp"
 #include "JFunc_void_double_std__string.hpp"
+#include "JFunc_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double.hpp"
 #include "JHybridDailyCustomAudioSourceSpec.hpp"
 #include "JHybridDailyCustomVideoSourceSpec.hpp"
 #include "JHybridDailyVideoViewSpec.hpp"
@@ -75,6 +76,7 @@ void registerAllNatives() {
   margelo::nitro::daily::JFunc_void_DailyCallClientEvent_cxx::registerNatives();
   margelo::nitro::daily::JFunc_void_double_double_std__string_cxx::registerNatives();
   margelo::nitro::daily::JFunc_void_double_std__string_cxx::registerNatives();
+  margelo::nitro::daily::JFunc_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double_cxx::registerNatives();
   margelo::nitro::daily::JHybridDailyCustomAudioSourceSpec::CxxPart::registerNatives();
   margelo::nitro::daily::JHybridDailyCustomVideoSourceSpec::CxxPart::registerNatives();
   margelo::nitro::daily::JHybridDailyVideoViewSpec::CxxPart::registerNatives();

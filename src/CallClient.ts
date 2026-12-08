@@ -1,4 +1,4 @@
-import type {CustomAudioSource, CustomVideoSource} from './customSource';
+import type {CustomAudioSource, CustomVideoFrame, CustomVideoSource} from './customSource';
 import {DailyCallError, toDailyCallError} from './errors';
 import {unwrapWire} from './contract/wire';
 import {
@@ -28,11 +28,15 @@ import type {
   PublishingSettings,
   PublishingSettingsUpdate,
   VideoSendSettings,
+  AudioSendSettings,
   RecordingStartOptions,
   RemoteParticipantUpdate,
+  StreamingLayoutUpdate,
+  SubscriptionMediaUpdate,
   SubscriptionProfiles,
+  SubscriptionSettingsUpdate,
   SubscriptionsByParticipant,
-  SubscriptionMediaState,
+  ParticipantPermissionsUpdate,
   SystemCallJoinOptions,
   TranscriptionSettings,
 } from './types';
@@ -50,11 +54,18 @@ const emptySendSettings = (): VideoSendSettings => ({
   preferredCodec: 'vp8',
   startBitrate: 1_000_000,
   adaptiveLayerMaxBitrate: null,
+  maxQuality: 'high',
+  encodings: null,
+});
+
+const emptyAudioSendSettings = (): AudioSendSettings => ({
+  channelConfig: 'mono',
+  bitrate: null,
 });
 
 const emptyPublishing = (): PublishingSettings => ({
   camera: {isPublishing: false, sendSettings: emptySendSettings()},
-  microphone: {isPublishing: false},
+  microphone: {isPublishing: false, sendSettings: emptyAudioSendSettings()},
   screenVideo: {isPublishing: false, sendSettings: emptySendSettings()},
 });
 
@@ -99,6 +110,7 @@ export class CallClient {
   private audioDeviceValue: string | null = null;
   private activeSpeakerValue: Participant | null = null;
   private networkStatsValue: NetworkStats | null = null;
+  private callConfigurationValue: CallConfiguration | null = null;
   private localAudioLevelValue = 0;
   private remoteAudioLevelsValue: {[id: string]: number} = {};
   private subscriptionsValue: SubscriptionsByParticipant = {};
@@ -184,6 +196,10 @@ export class CallClient {
 
   networkStats(): NetworkStats | null {
     return this.networkStatsValue;
+  }
+
+  callConfiguration(): CallConfiguration | null {
+    return this.callConfigurationValue;
   }
 
   localAudioLevel(): number {
@@ -323,6 +339,51 @@ export class CallClient {
     return this.withNative(native => native.removeCustomAudioTrack(this.clientId, name));
   }
 
+  captureVideoFrame(participantId: string, videoSource: string): Promise<CustomVideoFrame> {
+    if (this.destroyed) {
+      return Promise.reject(new DailyCallError('released', 'CallClient has been released'));
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      getNativeDailyCallClientModule()
+        .captureVideoFrame(
+          this.clientId,
+          participantId,
+          videoSource,
+          (width, height, dataY, dataU, dataV, strideY, strideU, strideV, rotation, timestampNs) => {
+            if (settled) {
+              return;
+            }
+            settled = true;
+            resolve({
+              width,
+              height,
+              dataY,
+              dataU,
+              dataV,
+              strideY,
+              strideU,
+              strideV,
+              rotation: rotation as 0 | 90 | 180 | 270,
+              timestampNs,
+            });
+          },
+        )
+        .then(() => {
+          if (!settled) {
+            settled = true;
+            reject(new DailyCallError('invalidFrame', 'No video frame was captured'));
+          }
+        })
+        .catch(caught => {
+          if (!settled) {
+            settled = true;
+            reject(toDailyCallError(caught));
+          }
+        });
+    });
+  }
+
   setCameraTorch(enabled: boolean): Promise<void> {
     return this.mutate('setCameraTorch', {enabled});
   }
@@ -335,23 +396,26 @@ export class CallClient {
     return this.mutate('setAudioDevice', {deviceId});
   }
 
-  setSubscriptionState(participantId: string, media: SubscriptionMediaState): Promise<void> {
+  setSubscriptionState(participantId: string, media: SubscriptionMediaUpdate): Promise<void> {
     return this.mutate('setSubscriptionState', {participantId, ...media});
+  }
+
+  updateSubscriptions(update: {
+    participants?: Record<string, SubscriptionSettingsUpdate>;
+    participantsWithProfiles?: Record<string, SubscriptionSettingsUpdate>;
+  }): Promise<void> {
+    return this.mutate('updateSubscriptions', update);
+  }
+
+  updateSubscriptionProfiles(profiles: Record<string, SubscriptionMediaUpdate>): Promise<void> {
+    return this.mutate('updateSubscriptionProfiles', {profiles});
   }
 
   setSubscriptionProfile(participantId: string, profile: string): Promise<void> {
     return this.mutate('setSubscriptionProfile', {participantId, profile});
   }
 
-  updatePermissions(
-    participantId: string,
-    permissions: {
-      hasPresence?: boolean;
-      canSend?: Array<
-        'camera' | 'microphone' | 'screenVideo' | 'screenAudio' | 'customVideo' | 'customAudio'
-      >;
-    },
-  ): Promise<void> {
+  updatePermissions(participantId: string, permissions: ParticipantPermissionsUpdate): Promise<void> {
     return this.mutate('updatePermissions', {participantId, ...permissions});
   }
 
@@ -393,6 +457,10 @@ export class CallClient {
     return this.mutate('stopRecording', {streamId: streamId ?? null});
   }
 
+  updateRecording(update: StreamingLayoutUpdate): Promise<void> {
+    return this.mutate('updateRecording', update);
+  }
+
   startLiveStream(options: LiveStreamStartOptions): Promise<{streamId: string}> {
     return this.perform('startLiveStream', options).then(result => {
       const wire = unwrapWire(result);
@@ -402,6 +470,10 @@ export class CallClient {
 
   stopLiveStream(streamId?: string): Promise<void> {
     return this.mutate('stopLiveStream', {streamId: streamId ?? null});
+  }
+
+  updateLiveStream(update: StreamingLayoutUpdate): Promise<void> {
+    return this.mutate('updateLiveStream', update);
   }
 
   addLiveStreamingEndpoints(options: {
@@ -598,6 +670,9 @@ export class CallClient {
       case 'networkStatsUpdated':
         this.networkStatsValue = payload as NetworkStats;
         break;
+      case 'callConfigurationUpdated':
+        this.callConfigurationValue = (payload as {callConfiguration: CallConfiguration | null}).callConfiguration;
+        break;
       case 'localAudioLevel':
         this.localAudioLevelValue = (payload as {audioLevel: number}).audioLevel;
         break;
@@ -626,6 +701,7 @@ export class CallClient {
       audioDevice?: string | null;
       activeSpeaker?: Participant | null;
       networkStats?: NetworkStats | null;
+      callConfiguration?: CallConfiguration | null;
       localAudioLevel?: number;
       remoteParticipantsAudioLevel?: {[id: string]: number};
       subscriptions?: SubscriptionsByParticipant;
@@ -658,6 +734,9 @@ export class CallClient {
     if (snapshot.networkStats !== undefined) {
       this.networkStatsValue = snapshot.networkStats;
     }
+    if (snapshot.callConfiguration !== undefined) {
+      this.callConfigurationValue = snapshot.callConfiguration;
+    }
     if (snapshot.localAudioLevel !== undefined) {
       this.localAudioLevelValue = snapshot.localAudioLevel;
     }
@@ -676,6 +755,9 @@ export class CallClient {
       }
       if (snapshot.networkStats === undefined) {
         this.networkStatsValue = null;
+      }
+      if (snapshot.callConfiguration === undefined) {
+        this.callConfigurationValue = null;
       }
       if (snapshot.localAudioLevel === undefined) {
         this.localAudioLevelValue = 0;

@@ -2,7 +2,7 @@
 
 A subscription is the decision to receive a track, and at which profile. Daily’s native SDKs separate that decision from the participant’s media state: you can be `unsubscribed` while their camera is `receivable`, and you can be `subscribed` while their camera is still `loading`.
 
-This package exposes the per-participant state and the profile list. It does not expose `updateSubscriptions` or `updateSubscriptionProfiles` from the Flutter and native references. You switch a participant between the profiles the room already has, and you override individual tracks.
+This package exposes the per-participant state, the profile list, and the same bulk updates the native SDKs use. `setSubscriptionState` changes one person. `updateSubscriptions` changes many people or many profiles in one call. `updateSubscriptionProfiles` writes the definition of a profile.
 
 ## Read the current settings
 
@@ -16,7 +16,7 @@ remote?.media.screenVideo;
 remote?.media.screenAudio;
 
 const profiles = call.subscriptionProfiles();
-profiles.base; // { camera, microphone, screenVideo, screenAudio }
+profiles.base; // camera, microphone, screenVideo, screenAudio, plus custom maps and receiveSettings
 ```
 
 `useSubscriptions(call)` tracks that map. `subscriptionProfiles()` is filled from `subscriptionProfilesUpdated` and from snapshots. `base` is the profile Daily always provides. Other names appear when the room or a future SDK configuration defines them.
@@ -70,6 +70,35 @@ await call.setSubscriptionState(participant.id, {
 });
 ```
 
+A video value can be a state string, or an object with `subscriptionState` and `receiveSettings.maxQuality`. `maxQuality` is `low`, `medium`, or `high`. `null` returns that receive setting to the SDK default. Audio values stay a state string. Custom tracks use the same shapes under `customVideo` and `customAudio`.
+
+```ts
+await call.setSubscriptionState(participantId, {
+  camera: {subscriptionState: 'subscribed', receiveSettings: {maxQuality: 'low'}},
+  customVideo: {slides: 'subscribed'},
+  customAudio: {music: 'unsubscribed'},
+});
+```
+
+`maxQuality` here is what you download. It does not change the sender’s capture size or their encodings ladder. Those are `updateInputs` and `updatePublishing` on the publishing client. [Media](media.md#what-the-camera-sends) is the choice.
+
+```ts
+await call.updateSubscriptions({
+  participants: {
+    [participantId]: {media: {camera: 'staged'}},
+  },
+  participantsWithProfiles: {
+    base: {media: {camera: 'subscribed'}},
+  },
+});
+
+await call.updateSubscriptionProfiles({
+  gallery: {camera: 'subscribed', microphone: 'subscribed'},
+});
+```
+
+`updateSubscriptions` applies profile changes first, then per-participant changes, matching the SDK. A `profile` of `null` on a participant returns them to the default profile.
+
 **Screen share is large, cameras are not.** When any `screenVideo` becomes `playable`, unsubscribe the other cameras and subscribe to that `screenVideo`. Restore cameras when `screenVideo` returns to `off`.
 
 Apply these changes from the `activeSpeakerChanged` or `participantUpdated` handler, and ignore events for `info.isLocal`.
@@ -84,11 +113,11 @@ await call.setSubscriptionProfile(participantId, 'base');
 
 The argument is the profile name, the same string you read from `subscriptions()[id].profile` and from the keys of `subscriptionProfiles()`. After it resolves, that participant’s `media` fields match the profile unless you then override a track with `setSubscriptionState`.
 
-Rooms that only have `base` do not need profiles. Per-track `setSubscriptionState` is the control to use. Custom profiles are defined outside this client (room configuration on the native SDK). This package can switch to a profile the SDK already reported; it does not author new profile definitions.
+Rooms that only have `base` do not need profiles. Per-track `setSubscriptionState` is the control to use. `updateSubscriptionProfiles` authors a profile the SDK will apply to everyone currently using that name.
 
 ## Permissions
 
-Owners change what a participant may do. `updatePermissions` sends `hasPresence` and `canSend`.
+Owners change what a participant may do. `updatePermissions` sends `hasPresence`, `canSend`, `canAdmin`, and `canReceive`.
 
 ```ts
 await call.updatePermissions(participantId, {
@@ -100,7 +129,9 @@ await call.updatePermissions(participantId, {
 });
 ```
 
-`canSend` is the full list you want them to have, not a patch: `camera`, `microphone`, `screenVideo`, `screenAudio`, `customVideo`, `customAudio`. Passing `['microphone']` removes camera and screen share from that participant. `hasPresence: false` hides them; their `participantLeft` reason becomes `hidden` for everyone else.
+`canSend` is the full list you want them to have, not a patch: `camera`, `microphone`, `screenVideo`, `screenAudio`, `customVideo`, `customAudio`. Passing `['microphone']` removes camera and screen share from that participant. `canAdmin` is `participants`, `streaming`, and `transcription`. `hasPresence: false` hides them; their `participantLeft` reason becomes `hidden` for everyone else.
+
+`canReceive.base` needs a boolean for camera, microphone, screen video, and screen audio. Optional `customVideo` and `customAudio` maps name a track, or `*`, to a boolean. `byUserId` and `byParticipantId` override `base` for one remote person, and each field there is optional. `callConfigFor` returns the same maps on `permissionsOnJoin.canReceive`.
 
 Calling `updatePermissions` with the local participant id updates your own permissions. Any other id is sent as a remote-participant update. Both require an owner token. A non-owner rejection arrives as `DailyCallError`.
 

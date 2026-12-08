@@ -25,6 +25,7 @@ public protocol HybridDailyCallClientBridgeSpec_protocol: HybridObject {
   func addCustomAudioTrack(clientId: Double, name: String, source: (any HybridDailyCustomAudioSourceSpec)) throws -> Promise<Void>
   func updateCustomAudioTrack(clientId: Double, name: String, source: (any HybridDailyCustomAudioSourceSpec)) throws -> Promise<Void>
   func removeCustomAudioTrack(clientId: Double, name: String) throws -> Promise<Void>
+  func captureVideoFrame(clientId: Double, participantId: String, videoSource: String, onFrame: @escaping (_ width: Double, _ height: Double, _ dataY: ArrayBuffer, _ dataU: ArrayBuffer, _ dataV: ArrayBuffer, _ strideY: Double, _ strideU: Double, _ strideV: Double, _ rotation: Double, _ timestampNs: Double) -> Void) throws -> Promise<Void>
 }
 
 public extension HybridDailyCallClientBridgeSpec_protocol {

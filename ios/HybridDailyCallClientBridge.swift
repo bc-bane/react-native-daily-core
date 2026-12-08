@@ -141,6 +141,50 @@ public class HybridDailyCallClientBridge: HybridDailyCallClientBridgeSpec_base, 
     }
   }
 
+  public func captureVideoFrame(
+    clientId: Double,
+    participantId: String,
+    videoSource: String,
+    onFrame: @escaping (Double, Double, ArrayBuffer, ArrayBuffer, ArrayBuffer, Double, Double, Double, Double, Double) -> Void
+  ) throws -> Promise<Void> {
+    Promise.async {
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        let once = OnceResume { _, error in
+          if let error {
+            continuation.resume(throwing: RuntimeError.error(withMessage: error))
+          } else {
+            continuation.resume()
+          }
+        }
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            DailyClientRegistry.shared.captureVideoFrame(
+              clientId: Int(clientId),
+              participantId: participantId,
+              source: videoSource,
+              deliver: { planes in
+                onFrame(
+                  Double(planes.width),
+                  Double(planes.height),
+                  planes.dataY,
+                  planes.dataU,
+                  planes.dataV,
+                  Double(planes.strideY),
+                  Double(planes.strideU),
+                  Double(planes.strideV),
+                  Double(planes.rotation),
+                  Double(planes.timestampNs)
+                )
+                once.call(nil, nil)
+              },
+              fail: { once.call(nil, $0) }
+            )
+          }
+        }
+      }
+    }
+  }
+
   public func removeCustomAudioTrack(clientId: Double, name: String) throws -> Promise<Void> {
     customTrack { done in
       DailyClientRegistry.shared.removeCustomAudioTrack(Int(clientId), name: name, completion: done)

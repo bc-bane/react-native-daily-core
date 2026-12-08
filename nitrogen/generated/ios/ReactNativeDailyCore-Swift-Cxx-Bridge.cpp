@@ -105,6 +105,14 @@ namespace margelo::nitro::daily::bridge::swift {
     return swiftPart.toUnsafe();
   }
   
+  // pragma MARK: std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>
+  Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double create_Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double(void* NON_NULL swiftClosureWrapper) noexcept {
+    auto swiftClosure = ReactNativeDailyCore::Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double::fromUnsafe(swiftClosureWrapper);
+    return [swiftClosure = std::move(swiftClosure)](double width, double height, const std::shared_ptr<ArrayBuffer>& dataY, const std::shared_ptr<ArrayBuffer>& dataU, const std::shared_ptr<ArrayBuffer>& dataV, double strideY, double strideU, double strideV, double rotation, double timestampNs) mutable -> void {
+      swiftClosure.call(width, height, ArrayBufferHolder(dataY), ArrayBufferHolder(dataU), ArrayBufferHolder(dataV), strideY, strideU, strideV, rotation, timestampNs);
+    };
+  }
+  
   // pragma MARK: std::shared_ptr<HybridDailyCallClientBridgeSpec>
   std::shared_ptr<HybridDailyCallClientBridgeSpec> create_std__shared_ptr_HybridDailyCallClientBridgeSpec_(void* NON_NULL swiftUnsafePointer) noexcept {
     ReactNativeDailyCore::HybridDailyCallClientBridgeSpec_cxx swiftPart = ReactNativeDailyCore::HybridDailyCallClientBridgeSpec_cxx::fromUnsafe(swiftUnsafePointer);

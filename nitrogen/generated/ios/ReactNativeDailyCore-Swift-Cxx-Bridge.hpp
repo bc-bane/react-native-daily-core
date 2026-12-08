@@ -8,6 +8,8 @@
 #pragma once
 
 // Forward declarations of C++ defined types
+// Forward declaration of `ArrayBufferHolder` to properly resolve imports.
+namespace NitroModules { class ArrayBufferHolder; }
 // Forward declaration of `DailyCallClientEvent` to properly resolve imports.
 namespace margelo::nitro::daily { struct DailyCallClientEvent; }
 // Forward declaration of `HybridDailyCallClientBridgeSpec` to properly resolve imports.
@@ -35,6 +37,8 @@ namespace ReactNativeDailyCore { class HybridDailyVideoViewSpec_cxx; }
 #include "HybridDailyCustomAudioSourceSpec.hpp"
 #include "HybridDailyCustomVideoSourceSpec.hpp"
 #include "HybridDailyVideoViewSpec.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include <NitroModules/ArrayBufferHolder.hpp>
 #include <NitroModules/Promise.hpp>
 #include <NitroModules/PromiseHolder.hpp>
 #include <NitroModules/Result.hpp>
@@ -263,6 +267,28 @@ namespace margelo::nitro::daily::bridge::swift {
   // pragma MARK: std::weak_ptr<HybridDailyCustomAudioSourceSpec>
   using std__weak_ptr_HybridDailyCustomAudioSourceSpec_ = std::weak_ptr<HybridDailyCustomAudioSourceSpec>;
   inline std__weak_ptr_HybridDailyCustomAudioSourceSpec_ weakify_std__shared_ptr_HybridDailyCustomAudioSourceSpec_(const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& strong) noexcept { return strong; }
+  
+  // pragma MARK: std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>
+  /**
+   * Specialized version of `std::function<void(double, double, const std::shared_ptr<ArrayBuffer>&, const std::shared_ptr<ArrayBuffer>&, const std::shared_ptr<ArrayBuffer>&, double, double, double, double, double)>`.
+   */
+  using Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double = std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>;
+  /**
+   * Wrapper class for a `std::function<void(double / * width * /, double / * height * /, const std::shared_ptr<ArrayBuffer>& / * dataY * /, const std::shared_ptr<ArrayBuffer>& / * dataU * /, const std::shared_ptr<ArrayBuffer>& / * dataV * /, double / * strideY * /, double / * strideU * /, double / * strideV * /, double / * rotation * /, double / * timestampNs * /)>`, this can be used from Swift.
+   */
+  class Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double_Wrapper final {
+  public:
+    explicit Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double_Wrapper(std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>&& func): _function(std::make_unique<std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>>(std::move(func))) {}
+    inline void call(double width, double height, ArrayBufferHolder dataY, ArrayBufferHolder dataU, ArrayBufferHolder dataV, double strideY, double strideU, double strideV, double rotation, double timestampNs) const noexcept {
+      _function->operator()(width, height, dataY.getArrayBuffer(), dataU.getArrayBuffer(), dataV.getArrayBuffer(), strideY, strideU, strideV, rotation, timestampNs);
+    }
+  private:
+    std::unique_ptr<std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>> _function;
+  } SWIFT_NONCOPYABLE;
+  Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double create_Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double(void* NON_NULL swiftClosureWrapper) noexcept;
+  inline Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double_Wrapper wrap_Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double(Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double value) noexcept {
+    return Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double_Wrapper(std::move(value));
+  }
   
   // pragma MARK: std::shared_ptr<HybridDailyCallClientBridgeSpec>
   /**

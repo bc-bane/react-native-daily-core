@@ -36,8 +36,21 @@ import co.daily.model.streaming.StreamingStartMode
 import co.daily.model.transcription.StartTranscriptionProperties
 import co.daily.model.transcription.TranscriptionMessageData
 import co.daily.model.transcription.TranscriptionStatus
+import co.daily.settings.AudioMediaTrackSettingsUpdate
+import co.daily.settings.AudioSendSettingsUpdate
 import co.daily.settings.BitRate
 import co.daily.settings.CameraInputSettingsUpdate
+import co.daily.settings.ChannelConfigUpdate
+import co.daily.settings.Device
+import co.daily.settings.FrameRate
+import co.daily.settings.Height
+import co.daily.settings.Scale
+import co.daily.settings.Torch
+import co.daily.settings.VideoEncodingSettingsUpdate
+import co.daily.settings.VideoEncodingsSettingsUpdate
+import co.daily.settings.VideoMaxQualityUpdate
+import co.daily.settings.Width
+import co.daily.settings.ZoomRatio
 import co.daily.settings.CustomAudioTrackPublishingSettingsUpdate
 import co.daily.settings.CustomVideoTrackPublishingSettingsUpdate
 import co.daily.settings.CameraPublishingSettingsUpdate
@@ -60,15 +73,33 @@ import co.daily.settings.StateBoolean
 import co.daily.settings.VideoMediaTrackSettingsUpdate
 import co.daily.settings.VideoSendSettings
 import co.daily.settings.VideoSendSettingsUpdate
+import co.daily.settings.subscription.AudioSubscriptionSettingsUpdate
 import co.daily.settings.subscription.MediaSubscriptionSettings
+import co.daily.settings.subscription.MediaSubscriptionSettingsUpdate
 import co.daily.settings.subscription.SubscriptionProfile
 import co.daily.settings.subscription.SubscriptionProfileSettings
 import co.daily.settings.subscription.SubscriptionSettings
+import co.daily.settings.subscription.SubscriptionSettingsUpdate
 import co.daily.settings.subscription.SubscriptionState
+import co.daily.settings.subscription.SubscriptionStateUpdate
+import co.daily.settings.subscription.VideoReceiveSettingsUpdate
+import co.daily.settings.subscription.VideoSubscriptionSettingsUpdate
 import co.daily.model.ice_config.IceConfig
 import co.daily.model.ice_config.IceServers
+import co.daily.model.CanAdminPermission
+import co.daily.model.CanReceiveMediaPermissionFull
+import co.daily.model.CanReceiveMediaPermissionPartial
+import co.daily.model.CanReceivePermissionUpdate
 import co.daily.model.CanSendPermission
+import co.daily.model.DailyJsonElement
 import co.daily.model.ParticipantPermissionsUpdate
+import co.daily.model.streaming.CompositionParamValue
+import co.daily.model.streaming.PortraitVariant
+import co.daily.model.streaming.StreamingLayout
+import co.daily.model.streaming.StreamingSettings
+import co.daily.model.streaming.StreamingUpdateSettings
+import co.daily.model.streaming.StreamingVideoSettings
+import co.daily.model.transcription.TranscriptionEndpointingSetting
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -300,13 +331,23 @@ internal object DailyClientRegistry {
   }
 
   fun videoTrack(clientId: Int, participantId: String, source: String): co.daily.model.MediaStreamTrack? {
+    return videoInfo(clientId, participantId, source)?.track
+  }
+
+  fun playableVideoTrack(clientId: Int, participantId: String, source: String): co.daily.model.MediaStreamTrack? {
+    val info = videoInfo(clientId, participantId, source) ?: return null
+    if (info.state != co.daily.model.MediaState.playable) return null
+    return info.track
+  }
+
+  private fun videoInfo(clientId: Int, participantId: String, source: String): co.daily.model.ParticipantVideoInfo? {
     val client = client(clientId) ?: return null
     val participant = client.participants().all.values.firstOrNull { it.id.uuid.toString() == participantId }
     val media = participant?.media ?: return null
     return when (source) {
-      "screenVideo" -> media.screenVideo.track
-      "camera" -> media.camera.track
-      else -> media.customVideo[CustomTrackName(source)]?.track
+      "screenVideo" -> media.screenVideo
+      "camera" -> media.camera
+      else -> media.customVideo[CustomTrackName(source)]
     }
   }
 
@@ -450,6 +491,7 @@ private class ClientBox(
   private var revision = 0
   private var activeSpeakerJson: Any = JSONObject.NULL
   private var networkStatsJson: Any = JSONObject.NULL
+  private var lastCallConfiguration = "null"
   fun perform(action: String, payload: JSONObject, callback: (String?, String?) -> Unit) {
     when (action) {
       "join" -> join(payload, callback)
@@ -499,6 +541,8 @@ private class ClientBox(
         }
       }
       "setSubscriptionState" -> setSubscription(payload, callback)
+      "updateSubscriptions" -> updateSubscriptions(payload, callback)
+      "updateSubscriptionProfiles" -> updateSubscriptionProfiles(payload, callback)
       "setSubscriptionProfile" -> client.setSubscriptionProfile(
         participantId(payload.getString("participantId")),
         SubscriptionProfile(payload.getString("profile")),
@@ -513,16 +557,30 @@ private class ClientBox(
         }
         finish(it.error?.msg, callback)
       }
-      "startRecording" -> client.startRecording(
-        streamId = streamId(payload.optStringOrNull("streamId")),
-        forceNew = if (payload.optBoolean("forceNew", false)) StreamingStartMode.forceNew else StreamingStartMode.onlyIfNotAlreadyStreaming,
-      ) { result ->
-        val error = result.error?.msg
-        if (error != null) callback(null, error) else callback(JSONObject().put("streamId", result.success?.id?.toString() ?: "").toString(), null)
+      "startRecording" -> {
+        val streaming = optionalStreamingSettings(payload.optJSONObject("streamingSettings"))
+        if (streaming.error != null) {
+          callback(null, streaming.error)
+        } else {
+          client.startRecording(
+            streamingSettings = streaming.value,
+            streamId = streamId(payload.optStringOrNull("streamId")),
+            forceNew = if (payload.optBoolean("forceNew", false)) StreamingStartMode.forceNew else StreamingStartMode.onlyIfNotAlreadyStreaming,
+          ) { result ->
+            val error = result.error?.msg
+            if (error != null) callback(null, error) else callback(JSONObject().put("streamId", result.success?.id?.toString() ?: "").toString(), null)
+          }
+        }
       }
       "stopRecording" -> client.stopRecording(streamId(payload.optStringOrNull("streamId"))) { finish(it.error?.msg, callback) }
+      "updateRecording" -> updateCloudLayout(payload, callback) { layout, stream ->
+        client.updateRecording(StreamingUpdateSettings(layout = layout), stream) { finish(it.error?.msg, callback) }
+      }
       "startLiveStream" -> startLiveStream(payload, callback)
       "stopLiveStream" -> client.stopLiveStream(streamId(payload.optStringOrNull("streamId"))) { finish(it.error?.msg, callback) }
+      "updateLiveStream" -> updateCloudLayout(payload, callback) { layout, stream ->
+        client.updateLiveStream(StreamingUpdateSettings(layout = layout), stream) { finish(it.error?.msg, callback) }
+      }
       "addLiveStreamingEndpoints" -> {
         val endpoints = endpoints(payload)
         if (endpoints !is LiveStreamEndpoints.Preconfigured) {
@@ -565,35 +623,37 @@ private class ClientBox(
       callback(null, screen.error)
       return
     }
-    val microphone = payload.optJSONObject("microphone")
-      ?.takeIf { it.has("isPublishing") && !it.isNull("isPublishing") }
-      ?.let {
-        MicrophonePublishingSettingsUpdate(isPublishing = StateBoolean.from(it.getBoolean("isPublishing")))
-      }
+    val microphone = payload.optJSONObject("microphone")?.let { audioPublishingUpdate(it) }
+    if (microphone?.error != null) {
+      callback(null, microphone.error)
+      return
+    }
     val customVideo = payload.optJSONObject("customVideo")?.let { customVideoPublishingUpdate(it) }
     if (customVideo?.error != null) {
       callback(null, customVideo.error)
       return
     }
     val customAudio = payload.optJSONObject("customAudio")?.let { customAudioPublishingUpdate(it) }
+    if (customAudio?.error != null) {
+      callback(null, customAudio.error)
+      return
+    }
     client.updatePublishing(
       PublishingSettingsUpdate(
         camera = camera?.value,
-        microphone = microphone,
+        microphone = microphone?.value,
         screenVideo = screen?.value?.let {
           ScreenVideoPublishingSettingsUpdate(isPublishing = it.isPublishing, sendSettings = it.sendSettings)
         },
         customVideo = customVideo?.value,
-        customAudio = customAudio,
+        customAudio = customAudio?.value,
       ),
     ) { finish(it.error?.msg, callback) { snapshot() } }
   }
 
   private fun updateInputs(payload: JSONObject, callback: (String?, String?) -> Unit) {
     val camera = payload.optJSONObject("camera")?.let { cameraUpdate(it) }
-    val microphone = payload.optJSONObject("microphone")?.takeIf { it.has("isEnabled") }?.let {
-      MicrophoneInputSettingsUpdate.Builder().withEnabled(it.getBoolean("isEnabled")).build()
-    }
+    val microphone = payload.optJSONObject("microphone")?.let { microphoneUpdate(it) }
     val screenVideo = payload.optJSONObject("screenVideo")?.takeIf { it.has("isEnabled") }?.let {
       ScreenVideoInputSettingsUpdate(isEnabled = if (it.getBoolean("isEnabled")) Enable() else Disable())
     }
@@ -605,16 +665,36 @@ private class ClientBox(
   private fun cameraUpdate(camera: JSONObject): CameraInputSettingsUpdate? {
     val builder = CameraInputSettingsUpdate.Builder()
     var changed = false
-    if (camera.has("isEnabled")) {
+    if (camera.has("isEnabled") && !camera.isNull("isEnabled")) {
       builder.withEnabled(camera.getBoolean("isEnabled"))
       changed = true
     }
-    camera.optStringOrNull("facingMode")?.let { facing ->
-      val mode = if (facing == "environment") FacingModeUpdate.environment else FacingModeUpdate.user
-      builder.withSettings(VideoMediaTrackSettingsUpdate.Builder().withFacingMode(mode).build())
+    val settings = videoTrackSettings(camera)
+    if (settings != null) {
+      builder.withSettings(settings)
       changed = true
     }
     return if (changed) builder.build() else null
+  }
+
+  private fun microphoneUpdate(microphone: JSONObject): MicrophoneInputSettingsUpdate? {
+    val enabled = if (microphone.has("isEnabled") && !microphone.isNull("isEnabled")) {
+      StateBoolean.from<StateBoolean>(microphone.getBoolean("isEnabled"))
+    } else {
+      null
+    }
+    val settings = if (microphone.has("deviceId")) {
+      val device: co.daily.settings.Update<Device> = if (microphone.isNull("deviceId")) {
+        FromDefaults()
+      } else {
+        Device(microphone.getString("deviceId"))
+      }
+      AudioMediaTrackSettingsUpdate(deviceId = device)
+    } else {
+      null
+    }
+    if (enabled == null && settings == null) return null
+    return MicrophoneInputSettingsUpdate(isEnabled = enabled, settings = settings)
   }
 
   fun publishError(code: String, message: String) {
@@ -676,13 +756,14 @@ private class ClientBox(
       client.setSubscriptionState(id, subscriptionState(payload.getString("state"))) { finish(it.error?.msg, callback) }
       return
     }
-    client.setSubscriptionState(
-      participantId = id,
-      camera = payload.optStringOrNull("camera")?.let { subscriptionState(it) },
-      microphone = payload.optStringOrNull("microphone")?.let { subscriptionState(it) },
-      screenVideo = payload.optStringOrNull("screenVideo")?.let { subscriptionState(it) },
-      screenAudio = payload.optStringOrNull("screenAudio")?.let { subscriptionState(it) },
-    ) { finish(it.error?.msg, callback) }
+    val media = mediaSubscriptionUpdate(payload)
+    if (media.error != null) {
+      callback(null, media.error)
+      return
+    }
+    val update: Map<ParticipantId, co.daily.settings.Update<SubscriptionSettingsUpdate>> =
+      mapOf(id to SubscriptionSettingsUpdate(media = media.value))
+    client.updateSubscriptionsForParticipants(update) { finish(it.error?.msg, callback) }
   }
 
   private fun updatePermissions(payload: JSONObject, callback: (String?, String?) -> Unit) {
@@ -720,14 +801,79 @@ private class ClientBox(
   }
 
   private fun startLiveStream(payload: JSONObject, callback: (String?, String?) -> Unit) {
+    val streaming = optionalStreamingSettings(payload.optJSONObject("streamingSettings"))
+    if (streaming.error != null) {
+      callback(null, streaming.error)
+      return
+    }
     client.startLiveStream(
       endpoints = endpoints(payload),
+      streamingSettings = streaming.value,
       streamId = streamId(payload.optStringOrNull("streamId")),
       forceNew = if (payload.optBoolean("forceNew", false)) StreamingStartMode.forceNew else StreamingStartMode.onlyIfNotAlreadyStreaming,
     ) { result ->
       val error = result.error?.msg
       if (error != null) callback(null, error) else callback(JSONObject().put("streamId", result.success?.id?.toString() ?: "").toString(), null)
     }
+  }
+
+  private fun updateSubscriptions(payload: JSONObject, callback: (String?, String?) -> Unit) {
+    val participants = payload.optJSONObject("participants")?.let { subscriptionUpdatesById(it) }
+    if (participants?.error != null) {
+      callback(null, participants.error)
+      return
+    }
+    val profiles = payload.optJSONObject("participantsWithProfiles")?.let { subscriptionUpdatesByProfile(it) }
+    if (profiles?.error != null) {
+      callback(null, profiles.error)
+      return
+    }
+    when {
+      participants?.value != null && profiles?.value != null -> client.updateSubscriptions(participants.value, profiles.value) {
+        finish(it.error?.msg, callback)
+      }
+      participants?.value != null -> client.updateSubscriptionsForParticipants(participants.value) { finish(it.error?.msg, callback) }
+      profiles?.value != null -> client.updateSubscriptionsForParticipantsWithProfiles(profiles.value) { finish(it.error?.msg, callback) }
+      else -> callback(snapshot(), null)
+    }
+  }
+
+  private fun updateSubscriptionProfiles(payload: JSONObject, callback: (String?, String?) -> Unit) {
+    val profiles = payload.optJSONObject("profiles")
+    if (profiles == null) {
+      callback(null, wireError("daily", "updateSubscriptionProfiles requires profiles"))
+      return
+    }
+    val updates = HashMap<SubscriptionProfile, co.daily.settings.Update<MediaSubscriptionSettingsUpdate>>()
+    val names = profiles.keys()
+    while (names.hasNext()) {
+      val name = names.next()
+      val built = mediaSubscriptionUpdate(profiles.getJSONObject(name))
+      if (built.error != null) {
+        callback(null, built.error)
+        return
+      }
+      updates[SubscriptionProfile(name)] = built.value!!
+    }
+    client.updateSubscriptionProfiles(updates) { finish(it.error?.msg, callback) }
+  }
+
+  private fun updateCloudLayout(
+    payload: JSONObject,
+    callback: (String?, String?) -> Unit,
+    apply: (StreamingLayout, co.daily.model.streaming.StreamId?) -> Unit,
+  ) {
+    val layoutJson = payload.optJSONObject("layout")
+    if (layoutJson == null) {
+      callback(null, wireError("daily", "A layout is required"))
+      return
+    }
+    val layout = streamingLayout(layoutJson)
+    if (layout.error != null || layout.value == null) {
+      callback(null, layout.error ?: wireError("daily", "A layout is required"))
+      return
+    }
+    apply(layout.value, streamId(payload.optStringOrNull("streamId")))
   }
 
   private fun clearTransientState() {
@@ -749,6 +895,7 @@ private class ClientBox(
     json.put("audioDevice", client.audioDevice() ?: JSONObject.NULL)
     json.put("activeSpeaker", activeSpeakerJson)
     json.put("networkStats", networkStatsJson)
+    json.put("callConfiguration", client.callConfiguration()?.let { JSONObject(callConfigJson(it)) } ?: JSONObject.NULL)
     json.put("localAudioLevel", 0)
     json.put("remoteParticipantsAudioLevel", JSONObject())
     return json.toString()
@@ -768,6 +915,12 @@ private class ClientBox(
 
   override fun onCallStateUpdated(state: CallState) {
     emit("callStateUpdated", JSONObject().put("state", state.toJsValue()))
+    val encoded = client.callConfiguration()?.let { callConfigJson(it) } ?: "null"
+    if (encoded != lastCallConfiguration) {
+      lastCallConfiguration = encoded
+      val value: Any = if (encoded == "null") JSONObject.NULL else JSONObject(encoded)
+      emit("callConfigurationUpdated", JSONObject().put("callConfiguration", value))
+    }
   }
 
   override fun onParticipantJoined(participant: Participant) {
@@ -822,10 +975,7 @@ private class ClientBox(
   }
 
   override fun onNetworkStatsUpdated(newNetworkStatistics: NetworkStats) {
-    val body = JSONObject()
-      .put("quality", newNetworkStatistics.quality)
-      .put("threshold", newNetworkStatistics.threshold.name)
-      .put("previousThreshold", newNetworkStatistics.previousThreshold?.name ?: JSONObject.NULL)
+    val body = networkStatsBody(newNetworkStatistics)
     networkStatsJson = body
     emit("networkStatsUpdated", body)
   }
@@ -868,7 +1018,7 @@ private class ClientBox(
   }
 
   override fun onRecordingStarted(status: RecordingStatus) {
-    emit("recordingStarted", JSONObject().put("streamId", status.streamId.id.toString()))
+    emit("recordingStarted", recordingStatusJson(status))
   }
 
   override fun onRecordingStopped(streamId: StreamId) {
@@ -880,7 +1030,7 @@ private class ClientBox(
   }
 
   override fun onLiveStreamStarted(status: LiveStreamStatus) {
-    emit("liveStreamStarted", JSONObject().put("streamId", status.streamId.id.toString()))
+    emit("liveStreamStarted", liveStreamStatusJson(status))
   }
 
   override fun onLiveStreamStopped(streamId: StreamId) {
@@ -896,7 +1046,14 @@ private class ClientBox(
   }
 
   override fun onTranscriptionStarted(status: TranscriptionStatus) {
-    emit("transcriptionStarted", JSONObject().put("started", true))
+    emit(
+      "transcriptionStarted",
+      JSONObject()
+        .put("transcriptId", status.transcriptId ?: JSONObject.NULL)
+        .put("startedBy", status.startedBy?.let { normalizeParticipantId(it.uuid.toString()) } ?: JSONObject.NULL)
+        .put("language", status.language ?: JSONObject.NULL)
+        .put("model", status.model ?: JSONObject.NULL),
+    )
   }
 
   override fun onTranscriptionStopped(updatedBy: ParticipantId?, stoppedByError: Boolean) {
@@ -904,10 +1061,12 @@ private class ClientBox(
   }
 
   override fun onTranscriptionMessage(data: TranscriptionMessageData) {
-    emit("transcriptionMessage", JSONObject()
+    val body = JSONObject()
       .put("participantId", normalizeParticipantId(data.participantId.uuid.toString()))
       .put("text", data.text)
-      .put("timestamp", data.timestamp))
+      .put("timestamp", data.timestamp)
+    data.rawResponse?.let { body.put("rawResponse", dailyJsonObject(it)) }
+    emit("transcriptionMessage", body)
   }
 
   override fun onTranscriptionError(message: String) {
@@ -980,19 +1139,21 @@ private fun recipient(payload: JSONObject): Recipient {
 }
 
 private fun permissions(json: JSONObject): ParticipantPermissionsUpdate {
-  val canSend = if (json.has("canSend")) {
-    val array = json.getJSONArray("canSend")
+  val canSend = json.optJSONArray("canSend")?.let { array ->
     val values = HashSet<CanSendPermission>()
-    for (index in 0 until array.length()) {
-      values.add(CanSendPermission.valueOf(array.getString(index)))
-    }
+    for (index in 0 until array.length()) values.add(CanSendPermission.valueOf(array.getString(index)))
     values
-  } else {
-    null
+  }
+  val canAdmin = json.optJSONArray("canAdmin")?.let { array ->
+    val values = HashSet<CanAdminPermission>()
+    for (index in 0 until array.length()) values.add(CanAdminPermission.valueOf(array.getString(index)))
+    values
   }
   return ParticipantPermissionsUpdate(
     hasPresence = json.optBooleanOrNull("hasPresence"),
     canSend = canSend,
+    canAdmin = canAdmin,
+    canReceive = json.optJSONObject("canReceive")?.let { canReceiveUpdate(it) },
   )
 }
 
@@ -1029,8 +1190,23 @@ private fun transcription(payload: JSONObject) = StartTranscriptionProperties(
   language = payload.optStringOrNull("language"),
   model = payload.optStringOrNull("model"),
   profanityFilter = payload.optBooleanOrNull("profanityFilter"),
+  redact = payload.optJSONArray("redact")?.let { array ->
+    val values = ArrayList<String>()
+    for (index in 0 until array.length()) values.add(array.getString(index))
+    values
+  },
   punctuate = payload.optBooleanOrNull("punctuate"),
+  endpointing = endpointing(payload),
   includeRawResponse = payload.optBooleanOrNull("includeRawResponse"),
+  extra = payload.optJSONObject("extra")?.let { extra ->
+    val mapped = HashMap<String, DailyJsonElement?>()
+    val keys = extra.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      mapped[key] = jsonToDaily(if (extra.isNull(key)) JSONObject.NULL else extra.get(key))
+    }
+    mapped
+  },
 )
 
 private fun callConfigJson(config: CallConfiguration): String {
@@ -1061,17 +1237,7 @@ private fun callConfigJson(config: CallConfiguration): String {
         .put("hasPresence", permissions.hasPresence)
         .put("canSend", canSend)
         .put("canAdmin", canAdmin)
-        .put(
-          "canReceive",
-          JSONObject().put(
-            "base",
-            JSONObject()
-              .put("camera", base.camera)
-              .put("microphone", base.microphone)
-              .put("screenVideo", base.screenVideo)
-              .put("screenAudio", base.screenAudio),
-          ),
-        ),
+        .put("canReceive", canReceiveJson(permissions.canReceive)),
     )
     .toString()
 }
@@ -1089,6 +1255,14 @@ private fun subscriptionMediaJson(media: MediaSubscriptionSettings) = JSONObject
   .put("microphone", media.microphone.subscriptionState.name)
   .put("screenVideo", media.screenVideo.subscriptionState.name)
   .put("screenAudio", media.screenAudio.subscriptionState.name)
+  .put("customVideo", namedTracks(media.customVideo) { it.subscriptionState.name })
+  .put("customAudio", namedTracks(media.customAudio) { it.subscriptionState.name })
+  .put("receiveSettings", JSONObject()
+    .put("camera", JSONObject().put("maxQuality", media.camera.receiveSettings.maxQuality.name))
+    .put("screenVideo", JSONObject().put("maxQuality", media.screenVideo.receiveSettings.maxQuality.name))
+    .put("customVideo", namedTracks(media.customVideo) {
+      JSONObject().put("maxQuality", it.receiveSettings.maxQuality.name)
+    }))
 
 private fun participantsJson(local: Participant, all: Collection<Participant>): JSONObject {
   val allJson = JSONObject()
@@ -1104,12 +1278,12 @@ private fun participantJson(participant: Participant): JSONObject {
     .put("userName", participant.info.userName ?: JSONObject.NULL)
   val media = participant.media?.let {
     JSONObject()
-      .put("camera", trackJson(it.camera.state.name, it.camera.subscribed.name))
-      .put("microphone", trackJson(it.microphone.state.name, it.microphone.subscribed.name))
-      .put("screenVideo", trackJson(it.screenVideo.state.name, it.screenVideo.subscribed.name))
-      .put("screenAudio", trackJson(it.screenAudio.state.name, it.screenAudio.subscribed.name))
-      .put("customVideo", namedTracks(it.customVideo) { info -> trackJson(info.state.name, info.subscribed.name) })
-      .put("customAudio", namedTracks(it.customAudio) { info -> trackJson(info.state.name, info.subscribed.name) })
+      .put("camera", trackJson(it.camera.state, it.camera.subscribed.name, it.camera.offReasons))
+      .put("microphone", trackJson(it.microphone.state, it.microphone.subscribed.name, it.microphone.offReasons))
+      .put("screenVideo", trackJson(it.screenVideo.state, it.screenVideo.subscribed.name, it.screenVideo.offReasons))
+      .put("screenAudio", trackJson(it.screenAudio.state, it.screenAudio.subscribed.name, it.screenAudio.offReasons))
+      .put("customVideo", namedTracks(it.customVideo) { info -> trackJson(info.state, info.subscribed.name, info.offReasons) })
+      .put("customAudio", namedTracks(it.customAudio) { info -> trackJson(info.state, info.subscribed.name, info.offReasons) })
   }
   return JSONObject()
     .put("id", normalizeParticipantId(participant.id.uuid.toString()))
@@ -1117,15 +1291,28 @@ private fun participantJson(participant: Participant): JSONObject {
     .put("media", media ?: JSONObject.NULL)
 }
 
-private fun trackJson(state: String, subscribed: String) =
-  JSONObject().put("state", state).put("subscribed", subscribed)
+private fun trackJson(state: co.daily.model.MediaState, subscribed: String, offReasons: Set<co.daily.model.MediaOffReason>?) =
+  JSONObject()
+    .put("state", state.name)
+    .put("subscribed", subscribed)
+    .apply {
+      if (state == co.daily.model.MediaState.off && offReasons != null) {
+        val reasons = JSONArray()
+        offReasons.forEach { reasons.put(it.name) }
+        put("offReasons", reasons)
+      }
+    }
 
 private fun countsJson(counts: ParticipantCounts) =
   JSONObject().put("present", counts.present).put("hidden", counts.hidden)
 
 private fun inputsJson(inputs: InputSettings) = JSONObject()
-  .put("camera", JSONObject().put("isEnabled", inputs.camera.isEnabled))
-  .put("microphone", JSONObject().put("isEnabled", inputs.microphone.isEnabled))
+  .put("camera", JSONObject()
+    .put("isEnabled", inputs.camera.isEnabled)
+    .put("settings", cameraSettingsJson(inputs.camera.settings)))
+  .put("microphone", JSONObject()
+    .put("isEnabled", inputs.microphone.isEnabled)
+    .put("settings", JSONObject().put("deviceId", inputs.microphone.settings.deviceId ?: JSONObject.NULL)))
   .put("screenVideo", JSONObject().put("isEnabled", inputs.screenVideo.isEnabled))
   .put("customVideo", namedTracks(inputs.customVideo) { JSONObject().put("isEnabled", it.isEnabled) })
   .put("customAudio", namedTracks(inputs.customAudio) { JSONObject().put("isEnabled", it.isEnabled) })
@@ -1134,7 +1321,9 @@ private fun publishingJson(publishing: PublishingSettings) = JSONObject()
   .put("camera", JSONObject()
     .put("isPublishing", publishing.camera.isPublishing)
     .put("sendSettings", videoSendJson(publishing.camera.sendSettings)))
-  .put("microphone", JSONObject().put("isPublishing", publishing.microphone.isPublishing))
+  .put("microphone", JSONObject()
+    .put("isPublishing", publishing.microphone.isPublishing)
+    .put("sendSettings", audioSendJson(publishing.microphone.sendSettings)))
   .put("screenVideo", JSONObject()
     .put("isPublishing", publishing.screenVideo.isPublishing)
     .put("sendSettings", videoSendJson(publishing.screenVideo.sendSettings)))
@@ -1144,7 +1333,9 @@ private fun publishingJson(publishing: PublishingSettings) = JSONObject()
       .put("sendSettings", videoSendJson(it.sendSettings))
   })
   .put("customAudio", namedTracks(publishing.customAudio) {
-    JSONObject().put("isPublishing", it.isPublishing)
+    JSONObject()
+      .put("isPublishing", it.isPublishing)
+      .put("sendSettings", audioSendJson(it.sendSettings))
   })
 
 private fun videoSendJson(settings: VideoSendSettings) = JSONObject()
@@ -1152,6 +1343,157 @@ private fun videoSendJson(settings: VideoSendSettings) = JSONObject()
   .put("preferredCodec", settings.preferredCodec.name)
   .put("startBitrate", settings.startBitrate)
   .put("adaptiveLayerMaxBitrate", settings.adaptiveLayerMaxBitrate ?: JSONObject.NULL)
+  .put("maxQuality", settings.maxQuality.name)
+  .put("encodings", encodingsJson(settings.encodings))
+
+private fun encodingsJson(encodings: Map<co.daily.settings.VideoSendSettingsMaxQuality, co.daily.settings.VideoEncodingSettings>): JSONObject {
+  val json = JSONObject()
+  encodings.forEach { (quality, layer) ->
+    json.put(
+      quality.name,
+      JSONObject()
+        .put("maxBitrate", layer.maxBitrate)
+        .put("maxFramerate", layer.maxFramerate)
+        .put("scaleResolutionDownBy", layer.scaleResolutionDownBy),
+    )
+  }
+  return json
+}
+
+private fun audioSendJson(settings: co.daily.settings.AudioSendSettings) = JSONObject()
+  .put("channelConfig", settings.channelConfig.name)
+  .put("bitrate", settings.bitRate ?: JSONObject.NULL)
+
+private fun cameraSettingsJson(settings: co.daily.settings.VideoMediaTrackSettings) = JSONObject()
+  .put("deviceId", settings.deviceId ?: JSONObject.NULL)
+  .put("width", settings.width)
+  .put("height", settings.height)
+  .put("frameRate", settings.frameRate)
+  .put("facingMode", settings.facingMode.name)
+  .put("torch", settings.torch)
+  .put("zoom", settings.zoom)
+
+private fun networkStatsBody(stats: NetworkStats): JSONObject {
+  val latest = stats.stats.latest
+  return JSONObject()
+    .put("quality", stats.quality)
+    .put("threshold", stats.threshold.name)
+    .put("previousThreshold", stats.previousThreshold?.name ?: JSONObject.NULL)
+    .put(
+      "stats",
+      JSONObject()
+        .put(
+          "latest",
+          JSONObject()
+            .put("receiveBitsPerSecond", latest.receiveBitsPerSecond ?: JSONObject.NULL)
+            .put("sendBitsPerSecond", latest.sendBitsPerSecond ?: JSONObject.NULL)
+            .put("timestamp", latest.timestamp ?: JSONObject.NULL)
+            .put("videoRecvBitsPerSecond", latest.videoRecvBitsPerSecond ?: JSONObject.NULL)
+            .put("videoSendBitsPerSecond", latest.videoSendBitsPerSecond ?: JSONObject.NULL)
+            .put("videoRecvPacketLoss", latest.videoRecvPacketLoss ?: JSONObject.NULL)
+            .put("videoSendPacketLoss", latest.videoSendPacketLoss ?: JSONObject.NULL)
+            .put("totalRecvPacketLoss", latest.totalRecvPacketLoss ?: JSONObject.NULL)
+            .put("totalSendPacketLoss", latest.totalSendPacketLoss ?: JSONObject.NULL),
+        )
+        .put("worstVideoReceivePacketLoss", stats.stats.worstVideoReceivePacketLoss ?: JSONObject.NULL)
+        .put("worstVideoSendPacketLoss", stats.stats.worstVideoSendPacketLoss ?: JSONObject.NULL),
+    )
+}
+
+private fun canReceiveJson(permission: co.daily.model.CanReceivePermission): JSONObject {
+  val json = JSONObject().put("base", canReceiveMediaJson(permission.base))
+  permission.byUserId?.let { json.put("byUserId", partialReceiveMap(it)) }
+  permission.byParticipantId?.let { map ->
+    val mapped = JSONObject()
+    map.forEach { (id, media) -> mapped.put(normalizeParticipantId(id), canReceivePartialJson(media)) }
+    json.put("byParticipantId", mapped)
+  }
+  return json
+}
+
+private fun canReceiveMediaJson(media: co.daily.model.CanReceiveMediaPermissionFull) = JSONObject()
+  .put("camera", media.camera)
+  .put("microphone", media.microphone)
+  .put("screenVideo", media.screenVideo)
+  .put("screenAudio", media.screenAudio)
+  .put("customVideo", JSONObject(media.customVideo))
+  .put("customAudio", JSONObject(media.customAudio))
+
+private fun canReceivePartialJson(media: co.daily.model.CanReceiveMediaPermissionPartial): JSONObject {
+  val json = JSONObject()
+  media.camera?.let { json.put("camera", it) }
+  media.microphone?.let { json.put("microphone", it) }
+  media.screenVideo?.let { json.put("screenVideo", it) }
+  media.screenAudio?.let { json.put("screenAudio", it) }
+  media.customVideo?.let { json.put("customVideo", JSONObject(it)) }
+  media.customAudio?.let { json.put("customAudio", JSONObject(it)) }
+  return json
+}
+
+private fun partialReceiveMap(map: Map<String, co.daily.model.CanReceiveMediaPermissionPartial>): JSONObject {
+  val json = JSONObject()
+  map.forEach { (id, media) -> json.put(id, canReceivePartialJson(media)) }
+  return json
+}
+
+private fun recordingStatusJson(status: RecordingStatus) = JSONObject()
+  .put("streamId", status.streamId.id.toString())
+  .put("recordingId", status.recordingId?.id?.toString() ?: JSONObject.NULL)
+  .put("startedBy", status.startedBy?.let { normalizeParticipantId(it.uuid.toString()) } ?: JSONObject.NULL)
+  .put("layout", status.layout?.let { layoutJson(it) } ?: JSONObject.NULL)
+
+private fun liveStreamStatusJson(status: LiveStreamStatus) = JSONObject()
+  .put("streamId", status.streamId.id.toString())
+  .put("startedBy", status.startedBy?.let { normalizeParticipantId(it.uuid.toString()) } ?: JSONObject.NULL)
+  .put("layout", status.layout?.let { layoutJson(it) } ?: JSONObject.NULL)
+
+private fun layoutJson(layout: co.daily.model.streaming.StreamingLayout): JSONObject = when (layout) {
+  is co.daily.model.streaming.StreamingLayout.Default -> JSONObject().put("preset", "default").apply {
+    layout.maxCamStreams?.let { put("maxCamStreams", it) }
+  }
+  is co.daily.model.streaming.StreamingLayout.AudioOnly -> JSONObject().put("preset", "audioOnly")
+  is co.daily.model.streaming.StreamingLayout.RawTracksAudioOnly -> JSONObject().put("preset", "rawTracksAudioOnly")
+  is co.daily.model.streaming.StreamingLayout.ActiveParticipant -> JSONObject().put("preset", "activeParticipant")
+  is co.daily.model.streaming.StreamingLayout.SingleParticipant -> JSONObject()
+    .put("preset", "singleParticipant")
+    .put("sessionId", normalizeParticipantId(layout.participant.uuid.toString()))
+  is co.daily.model.streaming.StreamingLayout.Portrait -> JSONObject()
+    .put("preset", "portrait")
+    .put("variant", layout.variant?.name ?: "vertical")
+    .apply { layout.maxCamStreams?.let { put("maxCamStreams", it) } }
+  is co.daily.model.streaming.StreamingLayout.Custom -> {
+    val params = JSONObject()
+    layout.compositionParams?.forEach { (key, value) -> params.put(key, compositionParamJson(value)) }
+    val assets = JSONObject()
+    layout.sessionAssets?.forEach { (key, value) -> assets.put(key, value) }
+    JSONObject()
+      .put("preset", "custom")
+      .put("compositionId", layout.compositionId)
+      .put("compositionParams", params)
+      .put("sessionAssets", assets)
+  }
+}
+
+private fun compositionParamJson(value: co.daily.model.streaming.CompositionParamValue): Any = when (value) {
+  is co.daily.model.streaming.CompositionParamValue.String -> value.value
+  is co.daily.model.streaming.CompositionParamValue.Number -> value.value
+  is co.daily.model.streaming.CompositionParamValue.Boolean -> value.value
+}
+
+private fun dailyJsonObject(value: Map<String, co.daily.model.DailyJsonElement>): JSONObject {
+  val json = JSONObject()
+  value.forEach { (key, item) -> json.put(key, dailyJsonElement(item)) }
+  return json
+}
+
+private fun dailyJsonElement(value: co.daily.model.DailyJsonElement): Any = when (value) {
+  is co.daily.model.DailyJsonElement.Null -> JSONObject.NULL
+  is co.daily.model.DailyJsonElement.Boolean -> value.value
+  is co.daily.model.DailyJsonElement.Number -> value.value
+  is co.daily.model.DailyJsonElement.String -> value.value
+  is co.daily.model.DailyJsonElement.Array -> JSONArray().apply { value.value.forEach { put(dailyJsonElement(it)) } }
+  is co.daily.model.DailyJsonElement.Object -> dailyJsonObject(value.value)
+}
 
 private fun joinSettings(json: JSONObject): ClientSettingsUpdate {
   val bitrate = json.optJSONObject("connection")
@@ -1212,23 +1554,28 @@ private fun customVideoPublishingUpdate(json: JSONObject): BuiltCustomVideo {
   return BuiltCustomVideo(tracks, null)
 }
 
-private fun customAudioPublishingUpdate(json: JSONObject): Map<CustomTrackName, CustomAudioTrackPublishingSettingsUpdate> {
+private class BuiltCustomAudio(
+  val value: Map<CustomTrackName, CustomAudioTrackPublishingSettingsUpdate>?,
+  val error: String?,
+)
+
+private fun customAudioPublishingUpdate(json: JSONObject): BuiltCustomAudio {
   val tracks = HashMap<CustomTrackName, CustomAudioTrackPublishingSettingsUpdate>()
   val names = json.keys()
   while (names.hasNext()) {
     val name = names.next()
     val track = json.optJSONObject(name) ?: continue
-    val publishing = if (track.has("isPublishing") && !track.isNull("isPublishing")) {
-      StateBoolean.from<StateBoolean>(track.getBoolean("isPublishing"))
-    } else {
-      null
-    }
-    tracks[CustomTrackName(name)] = CustomAudioTrackPublishingSettingsUpdate(isPublishing = publishing)
+    val built = audioPublishingUpdate(track)
+    if (built.error != null) return BuiltCustomAudio(null, built.error)
+    tracks[CustomTrackName(name)] = CustomAudioTrackPublishingSettingsUpdate(
+      isPublishing = built.value?.isPublishing,
+      sendSettings = built.value?.sendSettings,
+    )
   }
-  return tracks
+  return BuiltCustomAudio(tracks, null)
 }
 
-private fun <T> namedTracks(tracks: Map<CustomTrackName, T>, value: (T) -> JSONObject): JSONObject {
+private fun <T> namedTracks(tracks: Map<CustomTrackName, T>, value: (T) -> Any): JSONObject {
   val json = JSONObject()
   tracks.forEach { (name, item) -> json.put(name.name, value(item)) }
   return json
@@ -1280,7 +1627,451 @@ private fun videoSendUpdate(json: JSONObject): BuiltVideoSend {
       builder.withAdaptiveLayerMaxBitrate(BitRate(bitRate = bits.toInt()))
     }
   }
+  if (json.has("maxQuality") && !json.isNull("maxQuality")) {
+    val quality = when (json.getString("maxQuality")) {
+      "low" -> VideoMaxQualityUpdate.low
+      "medium" -> VideoMaxQualityUpdate.medium
+      "high" -> VideoMaxQualityUpdate.high
+      else -> return BuiltVideoSend(null, wireError("daily", "maxQuality is low, medium, or high"))
+    }
+    builder.withMaxQuality(quality)
+  }
+  if (json.has("encodings") && !json.isNull("encodings")) {
+    val encodings = encodingsUpdate(json.getJSONObject("encodings"))
+    if (encodings.error != null) return BuiltVideoSend(null, encodings.error)
+    encodings.value?.let { builder.withEncodings(it) }
+  }
   return BuiltVideoSend(builder.build(), null)
+}
+
+private class Parsed<T>(val value: T?, val error: String?)
+
+private fun videoTrackSettings(json: JSONObject): VideoMediaTrackSettingsUpdate? {
+  val builder = VideoMediaTrackSettingsUpdate.Builder()
+  var changed = false
+  if (json.has("deviceId")) {
+    val device: co.daily.settings.Update<Device> = if (json.isNull("deviceId")) FromDefaults() else Device(json.getString("deviceId"))
+    builder.withDeviceId(device)
+    changed = true
+  }
+  when (json.optStringOrNull("facingMode")) {
+    "environment" -> {
+      builder.withFacingMode(FacingModeUpdate.environment)
+      changed = true
+    }
+    "user" -> {
+      builder.withFacingMode(FacingModeUpdate.user)
+      changed = true
+    }
+  }
+  if (json.has("width") && !json.isNull("width")) {
+    builder.withWidth(Width(json.getInt("width")))
+    changed = true
+  }
+  if (json.has("height") && !json.isNull("height")) {
+    builder.withHeight(Height(json.getInt("height")))
+    changed = true
+  }
+  if (json.has("frameRate") && !json.isNull("frameRate")) {
+    builder.withFrameRate(FrameRate(json.getInt("frameRate")))
+    changed = true
+  }
+  if (json.has("torch") && !json.isNull("torch")) {
+    builder.withTorch(json.getBoolean("torch"))
+    changed = true
+  }
+  if (json.has("zoom") && !json.isNull("zoom")) {
+    builder.withZoom(json.getDouble("zoom"))
+    changed = true
+  }
+  return if (changed) builder.build() else null
+}
+
+private class BuiltAudio(val value: MicrophonePublishingSettingsUpdate?, val error: String?)
+
+private fun audioPublishingUpdate(json: JSONObject): BuiltAudio {
+  val publishing = if (json.has("isPublishing") && !json.isNull("isPublishing")) {
+    StateBoolean.from<StateBoolean>(json.getBoolean("isPublishing"))
+  } else {
+    null
+  }
+  val send = json.optJSONObject("sendSettings")?.let { audioSendUpdate(it) }
+  if (send?.error != null) return BuiltAudio(null, send.error)
+  return BuiltAudio(
+    MicrophonePublishingSettingsUpdate(isPublishing = publishing, sendSettings = send?.value),
+    null,
+  )
+}
+
+private fun audioSendUpdate(json: JSONObject): Parsed<AudioSendSettingsUpdate> {
+  json.optStringOrNull("quality")?.let { quality ->
+    return when (quality) {
+      "speech" -> Parsed(AudioSendSettingsUpdate(channelConfig = ChannelConfigUpdate.mono), null)
+      "music" -> Parsed(
+        AudioSendSettingsUpdate(channelConfig = ChannelConfigUpdate.stereo, bitRate = BitRate(192000)),
+        null,
+      )
+      else -> Parsed(null, wireError("daily", "Unknown audio quality $quality"))
+    }
+  }
+  val channel = when (val name = json.optStringOrNull("channelConfig")) {
+    null -> null
+    "mono" -> ChannelConfigUpdate.mono
+    "stereo" -> ChannelConfigUpdate.stereo
+    else -> return Parsed(null, wireError("daily", "Unknown audio channel $name"))
+  }
+  val bitrate: co.daily.settings.Update<BitRate>? = when {
+    !json.has("bitrate") -> null
+    json.isNull("bitrate") -> FromDefaults()
+    else -> BitRate(json.getInt("bitrate"))
+  }
+  return Parsed(AudioSendSettingsUpdate(channelConfig = channel, bitRate = bitrate), null)
+}
+
+private fun encodingsUpdate(json: JSONObject): Parsed<VideoEncodingsSettingsUpdate> {
+  json.optStringOrNull("mode")?.let { mode ->
+    return if (mode == "adaptiveHEVC") {
+      Parsed(null, wireError("unsupportedEncoding", "Adaptive HEVC encodings are available on iOS"))
+    } else {
+      Parsed(null, wireError("unsupportedEncoding", "Unknown encodings mode $mode"))
+    }
+  }
+  val order = listOf("low", "medium", "high")
+  val present = order.filter { json.has(it) && !json.isNull(it) }
+  val allowed = listOf(listOf("low"), listOf("low", "medium"), listOf("low", "medium", "high"))
+  if (present !in allowed) {
+    return Parsed(null, wireError("unsupportedEncoding", "An encodings ladder is low, low and medium, or low, medium, and high"))
+  }
+  val layers = LinkedHashMap<VideoMaxQualityUpdate, VideoEncodingSettingsUpdate>()
+  for (name in present) {
+    val layer = encodingLayer(json.optJSONObject(name))
+    if (layer.error != null || layer.value == null) return Parsed(null, layer.error)
+    val quality = when (name) {
+      "low" -> VideoMaxQualityUpdate.low
+      "medium" -> VideoMaxQualityUpdate.medium
+      else -> VideoMaxQualityUpdate.high
+    }
+    layers[quality] = layer.value
+  }
+  return Parsed(VideoEncodingsSettingsUpdate(settings = layers), null)
+}
+
+private fun encodingLayer(json: JSONObject?): Parsed<VideoEncodingSettingsUpdate> {
+  if (json == null || !json.has("maxBitrate") || !json.has("maxFramerate") || !json.has("scaleResolutionDownBy")) {
+    return Parsed(null, wireError("unsupportedEncoding", "An encoding layer needs maxBitrate, maxFramerate, and scaleResolutionDownBy"))
+  }
+  return Parsed(
+    VideoEncodingSettingsUpdate(
+      maxBitrate = BitRate(json.getInt("maxBitrate")),
+      maxFramerate = FrameRate(json.getDouble("maxFramerate").toInt()),
+      scaleResolutionDownBy = Scale(json.getDouble("scaleResolutionDownBy").toFloat()),
+    ),
+    null,
+  )
+}
+
+private fun mediaSubscriptionUpdate(json: JSONObject): Parsed<MediaSubscriptionSettingsUpdate> {
+  val camera = json.opt("camera")?.let { videoSubscriptionUpdate(it) }
+  if (camera?.error != null) return Parsed(null, camera.error)
+  val microphone = json.opt("microphone")?.let { audioSubscriptionUpdate(it) }
+  if (microphone?.error != null) return Parsed(null, microphone.error)
+  val screenVideo = json.opt("screenVideo")?.let { videoSubscriptionUpdate(it) }
+  if (screenVideo?.error != null) return Parsed(null, screenVideo.error)
+  val screenAudio = json.opt("screenAudio")?.let { audioSubscriptionUpdate(it) }
+  if (screenAudio?.error != null) return Parsed(null, screenAudio.error)
+  val customVideo = json.optJSONObject("customVideo")?.let { namedSubscriptions(it, ::videoSubscriptionUpdate) }
+  if (customVideo?.error != null) return Parsed(null, customVideo.error)
+  val customAudio = json.optJSONObject("customAudio")?.let { namedSubscriptions(it, ::audioSubscriptionUpdate) }
+  if (customAudio?.error != null) return Parsed(null, customAudio.error)
+  return Parsed(
+    MediaSubscriptionSettingsUpdate(
+      camera = camera?.value,
+      microphone = microphone?.value,
+      screenVideo = screenVideo?.value,
+      screenAudio = screenAudio?.value,
+      customVideo = customVideo?.value,
+      customAudio = customAudio?.value,
+    ),
+    null,
+  )
+}
+
+private fun <T> namedSubscriptions(
+  json: JSONObject,
+  parse: (Any) -> Parsed<T>,
+): Parsed<Map<CustomTrackName, T>> {
+  val tracks = HashMap<CustomTrackName, T>()
+  val names = json.keys()
+  while (names.hasNext()) {
+    val name = names.next()
+    val built = parse(json.get(name))
+    if (built.error != null || built.value == null) return Parsed(null, built.error)
+    tracks[CustomTrackName(name)] = built.value
+  }
+  return Parsed(tracks, null)
+}
+
+private fun videoSubscriptionUpdate(value: Any): Parsed<VideoSubscriptionSettingsUpdate> {
+  if (value is String) {
+    val state = subscriptionStateOrNull(value)
+      ?: return Parsed(null, wireError("daily", "Unknown subscription state $value"))
+    return Parsed(VideoSubscriptionSettingsUpdate(subscriptionState = SubscriptionStateUpdate.from(state)), null)
+  }
+  val json = value as? JSONObject
+    ?: return Parsed(null, wireError("daily", "A video subscription must be a state or an object"))
+  var state: co.daily.settings.Update<SubscriptionState>? = null
+  if (json.has("subscriptionState") && !json.isNull("subscriptionState")) {
+    val name = json.getString("subscriptionState")
+    val parsed = subscriptionStateOrNull(name)
+      ?: return Parsed(null, wireError("daily", "Unknown subscription state $name"))
+    state = SubscriptionStateUpdate.from(parsed)
+  }
+  var receive: VideoReceiveSettingsUpdate? = null
+  val receiveJson = json.optJSONObject("receiveSettings")
+  if (receiveJson != null && receiveJson.has("maxQuality")) {
+    receive = if (receiveJson.isNull("maxQuality")) {
+      VideoReceiveSettingsUpdate(maxQuality = FromDefaults<VideoMaxQualityUpdate>())
+    } else {
+      val quality = when (receiveJson.getString("maxQuality")) {
+        "low" -> VideoMaxQualityUpdate.low
+        "medium" -> VideoMaxQualityUpdate.medium
+        "high" -> VideoMaxQualityUpdate.high
+        else -> return Parsed(null, wireError("daily", "maxQuality is low, medium, or high"))
+      }
+      VideoReceiveSettingsUpdate(maxQuality = quality)
+    }
+  }
+  return Parsed(VideoSubscriptionSettingsUpdate(subscriptionState = state, receiveSettings = receive), null)
+}
+
+private fun audioSubscriptionUpdate(value: Any): Parsed<AudioSubscriptionSettingsUpdate> {
+  val name = value as? String
+  val state = name?.let { subscriptionStateOrNull(it) }
+  if (state == null) {
+    return Parsed(null, wireError("daily", "An audio subscription state must be subscribed, staged, or unsubscribed"))
+  }
+  return Parsed(AudioSubscriptionSettingsUpdate(subscriptionState = SubscriptionStateUpdate.from(state)), null)
+}
+
+private fun subscriptionStateOrNull(name: String): SubscriptionState? = try {
+  SubscriptionState.valueOf(name)
+} catch (_: IllegalArgumentException) {
+  null
+}
+
+private fun subscriptionUpdatesById(json: JSONObject): Parsed<Map<ParticipantId, co.daily.settings.Update<SubscriptionSettingsUpdate>>> {
+  val updates = HashMap<ParticipantId, co.daily.settings.Update<SubscriptionSettingsUpdate>>()
+  val ids = json.keys()
+  while (ids.hasNext()) {
+    val rawId = ids.next()
+    val body = json.optJSONObject(rawId)
+      ?: return Parsed(null, wireError("daily", "A participant subscription needs an id"))
+    val built = subscriptionSettingsUpdate(body)
+    if (built.error != null || built.value == null) return Parsed(null, built.error)
+    updates[participantId(rawId)] = built.value
+  }
+  return Parsed(updates, null)
+}
+
+private fun subscriptionUpdatesByProfile(json: JSONObject): Parsed<Map<SubscriptionProfile, co.daily.settings.Update<SubscriptionSettingsUpdate>>> {
+  val updates = HashMap<SubscriptionProfile, co.daily.settings.Update<SubscriptionSettingsUpdate>>()
+  val names = json.keys()
+  while (names.hasNext()) {
+    val name = names.next()
+    val body = json.optJSONObject(name)
+      ?: return Parsed(null, wireError("daily", "Unknown subscription profile $name"))
+    val built = subscriptionSettingsUpdate(body)
+    if (built.error != null || built.value == null) return Parsed(null, built.error)
+    updates[SubscriptionProfile(name)] = built.value
+  }
+  return Parsed(updates, null)
+}
+
+private fun subscriptionSettingsUpdate(json: JSONObject): Parsed<SubscriptionSettingsUpdate> {
+  var profile: co.daily.settings.Update<SubscriptionProfile>? = null
+  if (json.has("profile")) {
+    profile = if (json.isNull("profile")) {
+      FromDefaults()
+    } else {
+      SubscriptionProfile(json.getString("profile"))
+    }
+  }
+  val media = json.optJSONObject("media")?.let { mediaSubscriptionUpdate(it) }
+  if (media?.error != null) return Parsed(null, media.error)
+  return Parsed(SubscriptionSettingsUpdate(profile = profile, media = media?.value), null)
+}
+
+private fun canReceiveUpdate(json: JSONObject): CanReceivePermissionUpdate {
+  return CanReceivePermissionUpdate(
+    base = json.optJSONObject("base")?.let { canReceiveFull(it) },
+    byUserId = json.optJSONObject("byUserId")?.let { partialReceiveUpdates(it) },
+    byParticipantId = json.optJSONObject("byParticipantId")?.let { partialReceiveUpdates(it, lowercaseKeys = true) },
+  )
+}
+
+private fun canReceiveFull(json: JSONObject): CanReceiveMediaPermissionFull? {
+  if (!json.has("camera") || !json.has("microphone") || !json.has("screenVideo") || !json.has("screenAudio")) {
+    return null
+  }
+  return CanReceiveMediaPermissionFull(
+    camera = json.getBoolean("camera"),
+    microphone = json.getBoolean("microphone"),
+    screenVideo = json.getBoolean("screenVideo"),
+    screenAudio = json.getBoolean("screenAudio"),
+    customVideo = boolMap(json.optJSONObject("customVideo")),
+    customAudio = boolMap(json.optJSONObject("customAudio")),
+  )
+}
+
+private fun partialReceiveUpdates(
+  json: JSONObject,
+  lowercaseKeys: Boolean = false,
+): Map<String, CanReceiveMediaPermissionPartial> {
+  val mapped = HashMap<String, CanReceiveMediaPermissionPartial>()
+  val keys = json.keys()
+  while (keys.hasNext()) {
+    val raw = keys.next()
+    val key = if (lowercaseKeys) raw.lowercase() else raw
+    val body = json.optJSONObject(key) ?: continue
+    mapped[key] = CanReceiveMediaPermissionPartial(
+      camera = body.optBooleanOrNull("camera"),
+      microphone = body.optBooleanOrNull("microphone"),
+      screenVideo = body.optBooleanOrNull("screenVideo"),
+      screenAudio = body.optBooleanOrNull("screenAudio"),
+      customVideo = if (body.has("customVideo")) boolMap(body.optJSONObject("customVideo")) else null,
+      customAudio = if (body.has("customAudio")) boolMap(body.optJSONObject("customAudio")) else null,
+    )
+  }
+  return mapped
+}
+
+private fun boolMap(json: JSONObject?): Map<String, Boolean> {
+  if (json == null) return emptyMap()
+  val mapped = HashMap<String, Boolean>()
+  val keys = json.keys()
+  while (keys.hasNext()) {
+    val key = keys.next()
+    if (!json.isNull(key)) mapped[key] = json.getBoolean(key)
+  }
+  return mapped
+}
+
+private fun endpointing(payload: JSONObject): TranscriptionEndpointingSetting? {
+  if (!payload.has("endpointing") || payload.isNull("endpointing")) return null
+  val value = payload.get("endpointing")
+  if (value is Boolean) return TranscriptionEndpointingSetting.Enabled(value)
+  val objectValue = value as? JSONObject ?: return null
+  if (!objectValue.has("silencePeriodMs")) return null
+  return TranscriptionEndpointingSetting.EnabledWithCustomSilencePeriodMs(objectValue.getInt("silencePeriodMs"))
+}
+
+private fun jsonToDaily(value: Any?): DailyJsonElement = when (value) {
+  null, JSONObject.NULL -> DailyJsonElement.Null
+  is Boolean -> DailyJsonElement.Boolean(value)
+  is Number -> DailyJsonElement.Number(value.toDouble())
+  is String -> DailyJsonElement.String(value)
+  is JSONArray -> DailyJsonElement.Array((0 until value.length()).map { jsonToDaily(value.get(it)) })
+  is JSONObject -> {
+    val mapped = HashMap<String, DailyJsonElement>()
+    val keys = value.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      mapped[key] = jsonToDaily(if (value.isNull(key)) JSONObject.NULL else value.get(key))
+    }
+    DailyJsonElement.Object(mapped)
+  }
+  else -> DailyJsonElement.String(value.toString())
+}
+
+private class BuiltStreaming(val value: StreamingSettings?, val error: String?)
+
+private fun optionalStreamingSettings(json: JSONObject?): BuiltStreaming {
+  if (json == null) return BuiltStreaming(null, null)
+  val videoJson = json.optJSONObject("video")
+  val video = videoJson?.let {
+    StreamingVideoSettings(
+      width = if (it.has("width") && !it.isNull("width")) it.getInt("width") else null,
+      height = if (it.has("height") && !it.isNull("height")) it.getInt("height") else null,
+      fps = if (it.has("fps") && !it.isNull("fps")) it.getInt("fps") else null,
+      bitrate = if (it.has("bitrate") && !it.isNull("bitrate")) it.getInt("bitrate") else null,
+      backgroundColor = it.optStringOrNull("backgroundColor"),
+    )
+  }
+  val layout = streamingLayout(json.optJSONObject("layout"))
+  if (layout.error != null) return BuiltStreaming(null, layout.error)
+  return BuiltStreaming(StreamingSettings(video = video, layout = layout.value), null)
+}
+
+private fun streamingLayout(json: JSONObject?): Parsed<StreamingLayout> {
+  if (json == null) return Parsed(null, null)
+  val preset = json.optStringOrNull("preset")
+    ?: return Parsed(null, wireError("daily", "A streaming layout needs a preset"))
+  return when (preset) {
+    "default" -> Parsed(
+      StreamingLayout.Default(maxCamStreams = if (json.has("maxCamStreams") && !json.isNull("maxCamStreams")) json.getInt("maxCamStreams") else null),
+      null,
+    )
+    "audioOnly" -> Parsed(StreamingLayout.AudioOnly, null)
+    "rawTracksAudioOnly" -> Parsed(StreamingLayout.RawTracksAudioOnly, null)
+    "activeParticipant" -> Parsed(StreamingLayout.ActiveParticipant, null)
+    "singleParticipant" -> {
+      val session = json.optStringOrNull("sessionId")
+        ?: return Parsed(null, wireError("daily", "singleParticipant needs a sessionId"))
+      Parsed(StreamingLayout.SingleParticipant(participantId(session)), null)
+    }
+    "portrait" -> {
+      val variant = when (json.optStringOrNull("variant")) {
+        "vertical" -> PortraitVariant.vertical
+        "inset" -> PortraitVariant.inset
+        else -> return Parsed(null, wireError("daily", "portrait variant is vertical or inset"))
+      }
+      Parsed(
+        StreamingLayout.Portrait(
+          variant = variant,
+          maxCamStreams = if (json.has("maxCamStreams") && !json.isNull("maxCamStreams")) json.getInt("maxCamStreams") else null,
+        ),
+        null,
+      )
+    }
+    "custom" -> {
+      val compositionId = json.optStringOrNull("compositionId")
+        ?: return Parsed(null, wireError("daily", "A custom layout needs a compositionId"))
+      val params = HashMap<String, CompositionParamValue>()
+      json.optJSONObject("compositionParams")?.let { raw ->
+        val keys = raw.keys()
+        while (keys.hasNext()) {
+          val key = keys.next()
+          val param = compositionParam(raw.get(key))
+            ?: return Parsed(null, wireError("daily", "Composition param $key must be a boolean, number, or string"))
+          params[key] = param
+        }
+      }
+      val assets = HashMap<String, String>()
+      json.optJSONObject("sessionAssets")?.let { raw ->
+        val keys = raw.keys()
+        while (keys.hasNext()) {
+          val key = keys.next()
+          if (!raw.isNull(key)) assets[key] = raw.getString(key)
+        }
+      }
+      Parsed(
+        StreamingLayout.Custom(
+          compositionId = compositionId,
+          compositionParams = params,
+          sessionAssets = assets,
+        ),
+        null,
+      )
+    }
+    else -> Parsed(null, wireError("daily", "Unknown streaming layout $preset"))
+  }
+}
+
+private fun compositionParam(value: Any?): CompositionParamValue? = when (value) {
+  is Boolean -> CompositionParamValue.Boolean(value)
+  is String -> CompositionParamValue.String(value)
+  is Number -> CompositionParamValue.Number(value.toDouble())
+  else -> null
 }
 
 private fun devicesJson(devices: AvailableDevices): JSONObject {

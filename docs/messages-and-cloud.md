@@ -49,14 +49,38 @@ await call.stopRecording(streamId);
 | --- | --- |
 | `streamId` | Ask for a specific id. Omit it and Daily assigns one. |
 | `forceNew` | Start another recording even if one is active. |
+| `streamingSettings.video` | `width`, `height`, `fps`, `bitrate`, and `backgroundColor` for this recording. |
+| `streamingSettings.layout` | How the recording is composed. See the layout table below. |
 
 ```ts
-call.on('recordingStarted', ({streamId}) => setRecordingId(streamId));
+call.on('recordingStarted', ({streamId, recordingId, startedBy, layout}) => setRecordingId(recordingId ?? streamId));
 call.on('recordingStopped', ({streamId}) => clearRecording(streamId));
 call.on('recordingError', ({streamId, message}) => show(message));
 ```
 
-Layout objects from daily-js are not accepted. The native SDK records with the room’s recording configuration. `stopRecording()` with no id stops the current recording.
+`streamingSettings` is optional. Omit it and the room’s recording configuration is used. `updateRecording({layout, streamId})` changes the layout of a recording that is already running. Layout is the only field an update accepts.
+
+| `layout.preset` | Extra fields |
+| --- | --- |
+| `default` | Optional `maxCamStreams`. |
+| `audioOnly` | None. |
+| `rawTracksAudioOnly` | None. Valid when the room records raw tracks. |
+| `activeParticipant` | None. |
+| `singleParticipant` | `sessionId`. |
+| `portrait` | `variant` of `vertical` or `inset`, and optional `maxCamStreams`. |
+| `custom` | `compositionId`, optional `compositionParams` (boolean, number, or string), optional `sessionAssets`. |
+
+```ts
+await call.startRecording({
+  streamingSettings: {
+    video: {width: 1280, height: 720, fps: 30, backgroundColor: '#000000'},
+    layout: {preset: 'activeParticipant'},
+  },
+});
+await call.updateRecording({layout: {preset: 'default', maxCamStreams: 9}});
+```
+
+`stopRecording()` with no id stops the current recording.
 
 Keep the stream id from the return value or from `recordingStarted`. The promise can resolve and the event can also fire; setting state from both is safe if you key on the id.
 
@@ -88,19 +112,20 @@ await call.stopLiveStream(streamId);
 | `preconfigured` | Names of endpoints configured in the Daily dashboard. |
 | `streamId` | Id to use or to target. |
 | `forceNew` | Start a new stream beside an existing one. |
+| `streamingSettings` | The same `video` and `layout` object as recording. |
 
 `addLiveStreamingEndpoints` and `removeLiveStreamingEndpoints` only change preconfigured endpoints on a stream that is already running. The remove method does not take RTMP URLs. To drop an RTMP destination, stop the stream and start it again with the remaining URLs.
 
 | Event | Payload |
 | --- | --- |
-| `liveStreamStarted` | `{ streamId }` |
+| `liveStreamStarted` | `{ streamId, startedBy, layout }` |
 | `liveStreamStopped` | `{ streamId }` |
 | `liveStreamError` | `{ streamId, message }` |
 | `liveStreamWarning` | `{ streamId, message }` |
 
 Warnings are recoverable conditions from the SDK (a destination blipped). Errors mean that stream failed. Surface `message` and clear the “live” indicator on `liveStreamStopped` or `liveStreamError`.
 
-There is no `updateLiveStream` for layout changes.
+`updateLiveStream({layout, streamId})` changes the layout of a stream that is already running. Destinations stay on `addLiveStreamingEndpoints` and `removeLiveStreamingEndpoints`.
 
 ## Transcription
 
@@ -109,12 +134,15 @@ await call.startTranscription({
   language: 'en',
   model: 'general',
   profanityFilter: false,
+  redact: ['pci', 'ssn'],
   punctuate: true,
+  endpointing: {silencePeriodMs: 500},
   includeRawResponse: false,
+  extra: {numerals: true},
 });
 
-call.on('transcriptionStarted', () => setCaptionsOn(true));
-call.on('transcriptionMessage', ({participantId, text}) => {
+call.on('transcriptionStarted', ({transcriptId, startedBy, language, model}) => setCaptionsOn(true));
+call.on('transcriptionMessage', ({participantId, text, rawResponse}) => {
   const name = call.participants().all[participantId]?.info.userName ?? 'Guest';
   setCaption(`${name}: ${text}`);
 });
@@ -131,11 +159,11 @@ await call.stopTranscription();
 
 Every field on the settings object is optional. Omit the object to start with the room’s transcription defaults.
 
-`transcriptionMessage` is one utterance: `participantId`, `text`, and `timestamp`. Replace the caption label with the latest line, or append if you are building a transcript. The client does not accumulate lines.
+`transcriptionMessage` is one utterance: `participantId`, `text`, `timestamp`, and `rawResponse` when the SDK sent the Deepgram payload. Replace the caption label with the latest line, or append if you are building a transcript. The client does not accumulate lines.
 
-`updateTranscription` is not on the 0.42.0 mobile SDKs. Stop and start again to change language or model.
+`endpointing` is a boolean, or `{silencePeriodMs}`. `redact` is a list of Deepgram redaction categories. `extra` is any other Deepgram setting as JSON. Updating a transcription that is already running is not on the 0.42.0 CallClient. Stop and start again to change language or model.
 
-`transcriptionStarted` arrives as an object the SDK filled in. Treat it as “transcription is on” and read the fields you care about if they are present. `stoppedByError` on stop is the bit that distinguishes a user stop from a failure.
+`transcriptionStarted` includes `transcriptId`, `startedBy`, `language`, and `model`. `stoppedByError` on stop distinguishes a user stop from a failure.
 
 ## Who can press the button
 

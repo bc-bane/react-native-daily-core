@@ -113,7 +113,7 @@ flowchart LR
   room --> subscriptions --> remote
 ```
 
-**Inputs** are capture. `inputs().camera.isEnabled` is whether the camera is on. `setInputsEnabled({ microphone: false })` mutes the microphone at the device. `updateInputs` can also switch `facingMode` between `user` and `environment`.
+**Inputs** are capture. `inputs().camera.isEnabled` is whether the camera is on. `setInputsEnabled({ microphone: false })` mutes the microphone at the device. `updateInputs` also sets `facingMode`, capture size, and device ids. When a track `state` is `off`, `offReasons` says why.
 
 **Publishing** is sending. `setIsPublishing({ camera: false })` stops transmitting the camera while the input can stay on, which is how a local preview works without other people seeing it. The camera already publishes VP8 with Adaptive Bitrate. `updatePublishing` is how you change that codec, the opening bitrate, or the Adaptive Bitrate ceiling. Which value to pick is in [Media](media.md#what-the-camera-sends). Screen share is a publishing change as well as an input change: `publishing().screenVideo.isPublishing` and `inputs().screenVideo.isEnabled` both move when a share starts.
 

@@ -66,6 +66,7 @@ namespace margelo::nitro::daily {
     std::shared_ptr<Promise<void>> addCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) override;
     std::shared_ptr<Promise<void>> updateCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) override;
     std::shared_ptr<Promise<void>> removeCustomAudioTrack(double clientId, const std::string& name) override;
+    std::shared_ptr<Promise<void>> captureVideoFrame(double clientId, const std::string& participantId, const std::string& videoSource, const std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>& onFrame) override;
 
   private:
     jni::global_ref<JHybridDailyCallClientBridgeSpec::JavaPart> _javaPart;

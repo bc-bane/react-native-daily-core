@@ -28,8 +28,9 @@ Show `message` to the user when it describes something they can fix (permission,
 | `screenShareCanceled` | The iOS broadcast picker was dismissed. Also emitted as `screenShareCanceled`. | Leave the share button idle. |
 | `screenShareFailed` | The iOS extension is not configured, or the picker had no window. | Check [Screen share](screen-share.md) setup. |
 | `unsupportedCodec` | `updatePublishing` was given a codec this platform does not publish. `h265` is the iOS case; Android accepts `vp8`, `vp9`, and `h264`. | Pick a codec that platform lists, or branch on `Platform.OS`. |
+| `unsupportedEncoding` | `encodings` was `{mode: 'adaptiveHEVC'}` on Android, an unknown mode, or a ladder that is not `low`, `low`+`medium`, or all three. | Use the ladder on Android. Use `adaptiveHEVC` on iOS when you want H.265 plus an H.264 fallback. |
 | `customTrackNotReady` | `pushFrame` ran before `addCustomVideoTrack` or `addCustomAudioTrack` resolved for that source. | Await the add, then push. |
-| `invalidFrame` | An I420 plane, rotation, sample rate, or channel count was not one the SDK can encode. | Width and height are positive even numbers. Audio is 16-bit, one or two channels. |
+| `invalidFrame` | An I420 plane, rotation, sample rate, or channel count was not one the SDK can encode, or `captureVideoFrame` had no playable track. | Width and height are positive even numbers. Audio is 16-bit, one or two channels. Capture a track whose `state` is `playable`. |
 | `daily` | The Daily SDK returned an error that this package wrapped. | Read `message`. Typical causes are an invalid room URL, a rejected token, or a device the SDK cannot open. |
 | `unknown` | The bridge rejected with a plain string. | Read `message`. Unsupported actions surface here. |
 

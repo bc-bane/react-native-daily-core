@@ -250,17 +250,72 @@ public class DailyClientRegistry: NSObject {
   }
 
   func videoTrack(clientId: Int, participantId: String, source: String) -> VideoTrack? {
+    videoInfo(clientId: clientId, participantId: participantId, source: source)?.track
+  }
+
+  func playableVideoTrack(clientId: Int, participantId: String, source: String) -> VideoTrack? {
+    guard let info = videoInfo(clientId: clientId, participantId: participantId, source: source) else {
+      return nil
+    }
+    guard case .playable = info.state else { return nil }
+    return info.track
+  }
+
+  private func videoInfo(clientId: Int, participantId: String, source: String) -> ParticipantVideoInfo? {
     guard let box = boxes[clientId], let participantId = ParticipantID(uuidString: participantId) else {
       return nil
     }
     let participant = box.client.participants.all[participantId]
     if source == "screenVideo" {
-      return participant?.media?.screenVideo.track
+      return participant?.media?.screenVideo
     }
     if source != "camera" {
-      return participant?.media?.customVideo[source]?.track
+      return participant?.media?.customVideo[source]
     }
-    return participant?.media?.camera.track
+    return participant?.media?.camera
+  }
+
+  private let frameCaptureLock = NSLock()
+  private var frameCaptures: [ObjectIdentifier: OneShotI420Consumer] = [:]
+
+  func captureVideoFrame(
+    clientId: Int,
+    participantId: String,
+    source: String,
+    deliver: @escaping (I420Planes) -> Void,
+    fail: @escaping (String) -> Void
+  ) {
+    guard let track = playableVideoTrack(clientId: clientId, participantId: participantId, source: source) else {
+      fail(wireError(code: "invalidFrame", message: "No playable video track"))
+      return
+    }
+    let ticket = FrameCaptureTicket()
+    let consumer = OneShotI420Consumer { [weak self] frame in
+      guard let consumer = ticket.take() else { return }
+      let planes: I420Planes
+      do {
+        planes = try i420Planes(from: frame)
+      } catch {
+        self?.releaseFrameCapture(consumer, track: track)
+        let message = (error as? FrameReadError)?.message ?? wireError(code: "invalidFrame", message: "Could not read a video frame")
+        DispatchQueue.main.async { fail(message) }
+        return
+      }
+      self?.releaseFrameCapture(consumer, track: track)
+      DispatchQueue.main.async { deliver(planes) }
+    }
+    ticket.consumer = consumer
+    frameCaptureLock.lock()
+    frameCaptures[ObjectIdentifier(consumer)] = consumer
+    frameCaptureLock.unlock()
+    track.add(frameConsumer: consumer)
+  }
+
+  private func releaseFrameCapture(_ consumer: OneShotI420Consumer, track: VideoTrack) {
+    track.remove(frameConsumer: consumer)
+    frameCaptureLock.lock()
+    frameCaptures.removeValue(forKey: ObjectIdentifier(consumer))
+    frameCaptureLock.unlock()
   }
 
   func addCustomVideoTrack(_ clientId: Int, name: String, source: HybridDailyCustomVideoSource, completion: @escaping (String?) -> Void) {
@@ -484,6 +539,10 @@ private final class CallBox: NSObject, CallClientDelegate {
       setAudioDevice(payload, completion)
     case "setSubscriptionState":
       setSubscription(payload, completion)
+    case "updateSubscriptions":
+      updateSubscriptions(payload, completion)
+    case "updateSubscriptionProfiles":
+      updateSubscriptionProfiles(payload, completion)
     case "setSubscriptionProfile":
       setProfile(payload, completion)
     case "updatePermissions":
@@ -499,7 +558,19 @@ private final class CallBox: NSObject, CallClientDelegate {
     case "stopScreenShare":
       stopScreenShare(completion)
     case "startRecording":
-      client.startRecording(streamID: streamId(payload["streamId"] as? String), forceNew: payload["forceNew"] as? Bool) { result in
+      let streaming: StreamingSettings?
+      switch streamingSettingsResult(payload["streamingSettings"] as? [String: Any]) {
+      case .success(let settings):
+        streaming = settings
+      case .failure(let message):
+        completion(nil, message)
+        return
+      }
+      client.startRecording(
+        streamingSettings: streaming,
+        streamID: streamId(payload["streamId"] as? String),
+        forceNew: payload["forceNew"] as? Bool
+      ) { result in
         self.hop {
           switch result {
           case .success(let id): completion("{\"streamId\":\"\(id.uuidString)\"}", nil)
@@ -509,10 +580,14 @@ private final class CallBox: NSObject, CallClientDelegate {
       }
     case "stopRecording":
       client.stopRecording(streamID: streamId(payload["streamId"] as? String)) { result in self.finish(result, completion) }
+    case "updateRecording":
+      updateRecording(payload, completion)
     case "startLiveStream":
       startLiveStream(payload, completion)
     case "stopLiveStream":
       client.stopLiveStream(streamID: streamId(payload["streamId"] as? String)) { result in self.finish(result, completion) }
+    case "updateLiveStream":
+      updateLiveStream(payload, completion)
     case "addLiveStreamingEndpoints":
       guard let endpoints = preconfigured(payload) else {
         completion(nil, "addLiveStreamingEndpoints only accepts preconfigured endpoints")
@@ -626,16 +701,28 @@ private final class CallBox: NSObject, CallClientDelegate {
       if let enabled = camera["isEnabled"] as? Bool {
         value.isEnabled = .set(enabled)
       }
-      if let facing = camera["facingMode"] as? String, let mode = MediaTrackFacingMode(rawValue: facing) {
-        var settings = VideoMediaTrackSettingsUpdate()
-        settings.facingMode = .set(mode)
-        value.settings = .set(settings)
+      let settings = videoTrackSettings(camera)
+      if settings.changed {
+        value.settings = .set(settings.update)
       }
       cameraUpdate = .set(value)
     }
     var microphoneUpdate: Update<MicrophoneInputSettingsUpdate>?
-    if let microphone = payload["microphone"] as? [String: Any], let enabled = microphone["isEnabled"] as? Bool {
-      microphoneUpdate = .set(.enabled(enabled))
+    if let microphone = payload["microphone"] as? [String: Any] {
+      var update = MicrophoneInputSettingsUpdate()
+      if let enabled = microphone["isEnabled"] as? Bool {
+        update.isEnabled = .set(enabled)
+      }
+      if microphone.keys.contains("deviceId") {
+        var audio = AudioMediaTrackSettingsUpdate()
+        if microphone["deviceId"] is NSNull {
+          audio.deviceID = .fromDefaults
+        } else if let id = microphone["deviceId"] as? String {
+          audio.deviceID = .set(id)
+        }
+        update.settings = .set(audio)
+      }
+      microphoneUpdate = .set(update)
     }
     var screenUpdate: Update<ScreenVideoInputSettingsUpdate>?
     if let screen = payload["screenVideo"] as? [String: Any], let enabled = screen["isEnabled"] as? Bool {
@@ -767,12 +854,76 @@ private final class CallBox: NSObject, CallClientDelegate {
       client.setSubscriptionState(for: id, state) { result in self.finish(result, completion) }
       return
     }
-    var media: [InboundMediaType: SubscriptionState] = [:]
-    if let value = payload["camera"] as? String, let state = SubscriptionState(rawValue: value) { media[.video] = state }
-    if let value = payload["microphone"] as? String, let state = SubscriptionState(rawValue: value) { media[.audio] = state }
-    if let value = payload["screenVideo"] as? String, let state = SubscriptionState(rawValue: value) { media[.screenVideo] = state }
-    if let value = payload["screenAudio"] as? String, let state = SubscriptionState(rawValue: value) { media[.screenAudio] = state }
-    client.setSubscriptionState(for: id, media) { result in self.finish(result, completion) }
+    switch mediaSubscriptionUpdate(payload) {
+    case .failure(let message):
+      completion(nil, message)
+    case .success(let media):
+      var updates = SubscriptionSettingsUpdatesByID()
+      updates[id] = .set(SubscriptionSettingsUpdate(media: .set(media)))
+      client.updateSubscriptions(forParticipants: .set(updates)) { result in self.finish(result, completion) }
+    }
+  }
+
+  private func updateSubscriptions(_ payload: [String: Any], _ completion: @escaping Completion) {
+    let participants = subscriptionUpdatesById(payload["participants"] as? [String: Any])
+    let profiles = subscriptionUpdatesByProfile(payload["participantsWithProfiles"] as? [String: Any])
+    switch (participants, profiles) {
+    case (.failure(let message), _), (_, .failure(let message)):
+      completion(nil, message)
+    case (.success(let people), .success(let named)):
+      if people != nil && named != nil {
+        client.updateSubscriptions(forParticipants: .set(people!), participantsWithProfiles: .set(named!)) { result in
+          self.finish(result, completion)
+        }
+      } else if let people {
+        client.updateSubscriptions(forParticipants: .set(people)) { result in self.finish(result, completion) }
+      } else if let named {
+        client.updateSubscriptions(forParticipantsWithProfiles: .set(named)) { result in self.finish(result, completion) }
+      } else {
+        completion(self.snapshot(), nil)
+      }
+    }
+  }
+
+  private func updateSubscriptionProfiles(_ payload: [String: Any], _ completion: @escaping Completion) {
+    switch profileSettingsUpdates(payload["profiles"] as? [String: Any]) {
+    case .failure(let message):
+      completion(nil, message)
+    case .success(let updates):
+      client.updateSubscriptionProfiles(.set(updates)) { result in self.finish(result, completion) }
+    }
+  }
+
+  private func updateRecording(_ payload: [String: Any], _ completion: @escaping Completion) {
+    switch streamingLayout(payload["layout"] as? [String: Any]) {
+    case .failure(let message):
+      completion(nil, message)
+    case .success(let layout):
+      guard let layout else {
+        completion(nil, wireError(code: "daily", message: "updateRecording requires a layout"))
+        return
+      }
+      client.updateRecording(
+        streamingSettings: StreamingSettingsUpdate(layout: layout),
+        streamID: streamId(payload["streamId"] as? String)
+      ) { result in self.finish(result, completion) }
+    }
+  }
+
+  private func updateLiveStream(_ payload: [String: Any], _ completion: @escaping Completion) {
+    switch streamingLayout(payload["layout"] as? [String: Any]) {
+    case .failure(let message):
+      completion(nil, message)
+    case .success(let layout):
+      guard let layout else {
+        completion(nil, wireError(code: "daily", message: "updateLiveStream requires a layout"))
+        return
+      }
+      client.updateLiveStream(
+        streamingSettings: StreamingSettingsUpdate(layout: layout),
+        streamID: streamId(payload["streamId"] as? String)
+      ) { result in self.finish(result, completion) }
+    }
   }
 
   private func setProfile(_ payload: [String: Any], _ completion: @escaping Completion) {
@@ -845,7 +996,20 @@ private final class CallBox: NSObject, CallClientDelegate {
       let urls = ((payload["rtmpUrls"] as? [String]) ?? []).compactMap { URL(string: $0) }
       endpoints = .rtmpURLs(RTMPURLEndpoints(rtmpURLs: urls))
     }
-    client.startLiveStream(endpoints: endpoints, streamID: streamId(payload["streamId"] as? String), forceNew: payload["forceNew"] as? Bool) { result in
+    let streaming: StreamingSettings?
+    switch streamingSettingsResult(payload["streamingSettings"] as? [String: Any]) {
+    case .success(let settings):
+      streaming = settings
+    case .failure(let message):
+      completion(nil, message)
+      return
+    }
+    client.startLiveStream(
+      endpoints: endpoints,
+      streamingSettings: streaming,
+      streamID: streamId(payload["streamId"] as? String),
+      forceNew: payload["forceNew"] as? Bool
+    ) { result in
       self.hop {
         switch result {
         case .success(let id): completion("{\"streamId\":\"\(id.uuidString)\"}", nil)
@@ -874,6 +1038,7 @@ private final class CallBox: NSObject, CallClientDelegate {
       "audioDevice": client.audioDevice.deviceID,
       "activeSpeaker": activeSpeakerJson,
       "networkStats": networkStatsJson,
+      "callConfiguration": client.callConfiguration.map { callConfigObject($0) } ?? NSNull(),
       "localAudioLevel": 0,
       "remoteParticipantsAudioLevel": [:] as [String: Double],
     ]
@@ -916,6 +1081,13 @@ private final class CallBox: NSObject, CallClientDelegate {
     hop {
       DailyClientRegistry.shared.updateIdleTimer()
       self.emit("callStateUpdated", ["state": state.rawValue])
+    }
+  }
+
+  nonisolated func callClient(_ callClient: CallClient, callConfigurationUpdated callConfiguration: CallConfiguration?) {
+    hop {
+      let json: Any = callConfiguration.map { callConfigObject($0) } ?? NSNull()
+      self.emit("callConfigurationUpdated", ["callConfiguration": json])
     }
   }
 
@@ -992,11 +1164,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, networkStatsUpdated networkStats: NetworkStats) {
     hop {
-      let body: [String: Any] = [
-        "quality": networkStats.quality,
-        "threshold": networkStats.threshold.rawValue,
-        "previousThreshold": networkStats.previousThreshold?.rawValue ?? NSNull(),
-      ]
+      let body = networkStatsBody(networkStats)
       self.networkStatsJson = body
       self.emit("networkStatsUpdated", body)
     }
@@ -1058,7 +1226,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, recordingStartedWithStatus status: RecordingStatus) {
     hop {
-      self.emit("recordingStarted", ["streamId": status.streamID.uuidString])
+      self.emit("recordingStarted", recordingStatusJson(status))
     }
   }
 
@@ -1076,7 +1244,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, liveStreamStartedWithStatus status: LiveStreamStatus) {
     hop {
-      self.emit("liveStreamStarted", ["streamId": status.streamID.uuidString])
+      self.emit("liveStreamStarted", liveStreamStatusJson(status))
     }
   }
 
@@ -1100,7 +1268,12 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, transcriptionStarted status: TranscriptionStatus) {
     hop {
-      self.emit("transcriptionStarted", ["started": true])
+      self.emit("transcriptionStarted", [
+        "transcriptId": status.transcriptID ?? NSNull(),
+        "startedBy": status.startedBy.map { normalizeParticipantId($0.uuidString) } ?? NSNull(),
+        "language": status.language ?? NSNull(),
+        "model": status.model ?? NSNull(),
+      ])
     }
   }
 
@@ -1114,11 +1287,15 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, transcriptionMessage: TranscriptionMessage) {
     hop {
-      self.emit("transcriptionMessage", [
+      var body: [String: Any] = [
         "participantId": normalizeParticipantId(transcriptionMessage.participantID.uuidString),
         "text": transcriptionMessage.text,
         "timestamp": ISO8601DateFormatter().string(from: transcriptionMessage.timestamp),
-      ])
+      ]
+      if let raw = transcriptionMessage.rawResponse {
+        body["rawResponse"] = jsonValueObject(raw)
+      }
+      self.emit("transcriptionMessage", body)
     }
   }
 
@@ -1214,9 +1391,12 @@ private func appMessageText(_ data: Data) -> String {
 }
 
 private func callConfigJson(_ config: CallConfiguration) -> String {
+  stringify(callConfigObject(config))
+}
+
+private func callConfigObject(_ config: CallConfiguration) -> [String: Any] {
   let permissions = config.permissionsOnJoin
-  let base = permissions.canReceive.base
-  let body: [String: Any] = [
+  return [
     "roomName": config.roomName,
     "isOwner": config.isOwner,
     "initialCameraEnabled": config.initialCameraEnabled,
@@ -1235,17 +1415,44 @@ private func callConfigJson(_ config: CallConfiguration) -> String {
       "hasPresence": permissions.hasPresence,
       "canSend": permissions.canSend.map { $0.rawValue },
       "canAdmin": permissions.canAdmin.map { $0.rawValue },
-      "canReceive": [
-        "base": [
-          "camera": base.camera,
-          "microphone": base.microphone,
-          "screenVideo": base.screenVideo,
-          "screenAudio": base.screenAudio,
-        ],
-      ],
+      "canReceive": canReceiveJson(permissions.canReceive),
     ],
   ]
-  return stringify(body)
+}
+
+private func canReceiveJson(_ permission: CanReceivePermission) -> [String: Any] {
+  var body: [String: Any] = ["base": canReceiveMediaJson(permission.base)]
+  if let byUserId = permission.byUserId {
+    body["byUserId"] = byUserId.mapValues { canReceivePartialJson($0) }
+  }
+  if let byParticipantId = permission.byParticipantId {
+    var mapped: [String: Any] = [:]
+    byParticipantId.forEach { mapped[normalizeParticipantId($0.key)] = canReceivePartialJson($0.value) }
+    body["byParticipantId"] = mapped
+  }
+  return body
+}
+
+private func canReceiveMediaJson(_ media: CanReceiveMediaPermissionFull) -> [String: Any] {
+  [
+    "camera": media.camera,
+    "microphone": media.microphone,
+    "screenVideo": media.screenVideo,
+    "screenAudio": media.screenAudio,
+    "customVideo": media.customVideo,
+    "customAudio": media.customAudio,
+  ]
+}
+
+private func canReceivePartialJson(_ media: CanReceiveMediaPermissionPartial) -> [String: Any] {
+  var body: [String: Any] = [:]
+  if let camera = media.camera { body["camera"] = camera }
+  if let microphone = media.microphone { body["microphone"] = microphone }
+  if let screenVideo = media.screenVideo { body["screenVideo"] = screenVideo }
+  if let screenAudio = media.screenAudio { body["screenAudio"] = screenAudio }
+  if let customVideo = media.customVideo { body["customVideo"] = customVideo }
+  if let customAudio = media.customAudio { body["customAudio"] = customAudio }
+  return body
 }
 
 private func recordingModeName(_ mode: RecordingMode) -> String {
@@ -1259,13 +1466,20 @@ private func recordingModeName(_ mode: RecordingMode) -> String {
   }
 }
 
-private func mediaSubscriptionJson(_ media: MediaSubscriptionSettings) -> [String: String] {
-  subscriptionMediaMap(
-    camera: media.camera.subscriptionState.rawValue,
-    microphone: media.microphone.subscriptionState.rawValue,
-    screenVideo: media.screenVideo.subscriptionState.rawValue,
-    screenAudio: media.screenAudio.subscriptionState.rawValue
-  )
+private func mediaSubscriptionJson(_ media: MediaSubscriptionSettings) -> [String: Any] {
+  [
+    "camera": media.camera.subscriptionState.rawValue,
+    "microphone": media.microphone.subscriptionState.rawValue,
+    "screenVideo": media.screenVideo.subscriptionState.rawValue,
+    "screenAudio": media.screenAudio.subscriptionState.rawValue,
+    "customVideo": media.customVideo.mapValues { $0.subscriptionState.rawValue },
+    "customAudio": media.customAudio.mapValues { $0.subscriptionState.rawValue },
+    "receiveSettings": [
+      "camera": ["maxQuality": media.camera.receiveSettings.maxQuality.rawValue],
+      "screenVideo": ["maxQuality": media.screenVideo.receiveSettings.maxQuality.rawValue],
+      "customVideo": media.customVideo.mapValues { ["maxQuality": $0.receiveSettings.maxQuality.rawValue] },
+    ],
+  ]
 }
 
 func jsonObject(_ raw: String) -> [String: Any] {
@@ -1302,9 +1516,12 @@ private func interval(_ payload: [String: Any]) -> UInt64? {
 
 private func permissions(_ json: [String: Any]) -> ParticipantPermissionsUpdate {
   let canSend = (json["canSend"] as? [String])?.compactMap { CanSendPermission(rawValue: $0) }
+  let canAdmin = (json["canAdmin"] as? [String])?.compactMap { CanAdminPermission(rawValue: $0) }
   return ParticipantPermissionsUpdate(
     hasPresence: json["hasPresence"] as? Bool,
-    canSend: canSend.map { Set($0) }
+    canSend: canSend.map { Set($0) },
+    canAdmin: canAdmin.map { Set($0) },
+    canReceive: (json["canReceive"] as? [String: Any]).flatMap { canReceiveUpdate($0) }
   )
 }
 
@@ -1330,8 +1547,11 @@ private func transcription(_ payload: [String: Any]) -> TranscriptionSettings {
     language: payload["language"] as? String,
     model: payload["model"] as? String,
     profanityFilter: payload["profanityFilter"] as? Bool,
+    redact: payload["redact"] as? [String],
     punctuate: payload["punctuate"] as? Bool,
-    includeRawResponse: payload["includeRawResponse"] as? Bool
+    endpointing: endpointing(payload["endpointing"]),
+    includeRawResponse: payload["includeRawResponse"] as? Bool,
+    extra: (payload["extra"] as? [String: Any]).map { jsonValues($0) }
   )
 }
 
@@ -1367,12 +1587,20 @@ private func participantsJson(_ participants: Participants) -> [String: Any] {
   return ["local": participantJson(participants.local), "all": all]
 }
 
-private func trackJson(_ info: ParticipantVideoInfo) -> [String: String] {
-  ["state": mediaState(info.state), "subscribed": info.subscribed.rawValue]
+private func trackJson(_ info: ParticipantVideoInfo) -> [String: Any] {
+  trackBody(info.state, info.subscribed.rawValue)
 }
 
-private func trackJson(_ info: ParticipantAudioInfo) -> [String: String] {
-  ["state": mediaState(info.state), "subscribed": info.subscribed.rawValue]
+private func trackJson(_ info: ParticipantAudioInfo) -> [String: Any] {
+  trackBody(info.state, info.subscribed.rawValue)
+}
+
+private func trackBody(_ state: MediaState, _ subscribed: String) -> [String: Any] {
+  var body: [String: Any] = ["state": mediaState(state), "subscribed": subscribed]
+  if case .off(let reasons) = state {
+    body["offReasons"] = reasons.map(\.rawValue).sorted()
+  }
+  return body
 }
 
 private func mediaState(_ state: MediaState) -> String {
@@ -1389,11 +1617,29 @@ private func mediaState(_ state: MediaState) -> String {
 
 private func inputsJson(_ inputs: InputSettings) -> [String: Any] {
   [
-    "camera": ["isEnabled": inputs.camera.isEnabled],
-    "microphone": ["isEnabled": inputs.microphone.isEnabled],
+    "camera": [
+      "isEnabled": inputs.camera.isEnabled,
+      "settings": cameraSettingsJson(inputs.camera.settings),
+    ],
+    "microphone": [
+      "isEnabled": inputs.microphone.isEnabled,
+      "settings": ["deviceId": inputs.microphone.settings.deviceID ?? NSNull()],
+    ],
     "screenVideo": ["isEnabled": inputs.screenVideo.isEnabled],
     "customVideo": inputs.customVideo.mapValues { ["isEnabled": $0.isEnabled] },
     "customAudio": inputs.customAudio.mapValues { ["isEnabled": $0.isEnabled] },
+  ]
+}
+
+private func cameraSettingsJson(_ settings: VideoMediaTrackSettings) -> [String: Any] {
+  [
+    "deviceId": settings.deviceID ?? NSNull(),
+    "width": NSNumber(value: settings.width),
+    "height": NSNumber(value: settings.height),
+    "frameRate": NSNumber(value: settings.frameRate),
+    "facingMode": settings.facingMode.rawValue,
+    "torch": settings.torch,
+    "zoom": NSNumber(value: settings.zoom),
   ]
 }
 
@@ -1403,7 +1649,10 @@ private func publishingJson(_ publishing: PublishingSettings) -> [String: Any] {
       "isPublishing": publishing.camera.isPublishing,
       "sendSettings": videoSendJson(publishing.camera.sendSettings),
     ],
-    "microphone": ["isPublishing": publishing.microphone.isPublishing],
+    "microphone": [
+      "isPublishing": publishing.microphone.isPublishing,
+      "sendSettings": audioSendJson(publishing.microphone.sendSettings),
+    ],
     "screenVideo": [
       "isPublishing": publishing.screenVideo.isPublishing,
       "sendSettings": videoSendJson(publishing.screenVideo.sendSettings),
@@ -1414,7 +1663,12 @@ private func publishingJson(_ publishing: PublishingSettings) -> [String: Any] {
         "sendSettings": videoSendJson(settings.sendSettings),
       ]
     },
-    "customAudio": publishing.customAudio.mapValues { ["isPublishing": $0.isPublishing] },
+    "customAudio": publishing.customAudio.mapValues { settings in
+      [
+        "isPublishing": settings.isPublishing,
+        "sendSettings": audioSendJson(settings.sendSettings),
+      ]
+    },
   ]
 }
 
@@ -1424,7 +1678,155 @@ private func videoSendJson(_ settings: VideoSendSettings) -> [String: Any] {
     "preferredCodec": settings.preferredCodec.rawValue,
     "startBitrate": NSNumber(value: settings.startBitrate),
     "adaptiveLayerMaxBitrate": settings.adaptiveLayerMaxBitrate.map { NSNumber(value: $0) } ?? NSNull(),
+    "maxQuality": settings.maxQuality.rawValue,
+    "encodings": encodingsJson(settings.encodings),
   ]
+}
+
+private func encodingsJson(_ encodings: VideoEncodingSettings) -> [String: Any] {
+  switch encodings {
+  case .mode(let mode):
+    return ["mode": mode.rawValue]
+  case .config(let config):
+    var ladder: [String: Any] = ["low": encodingLayerJson(config.low)]
+    if let medium = config.medium {
+      ladder["medium"] = encodingLayerJson(medium)
+    }
+    if let high = config.high {
+      ladder["high"] = encodingLayerJson(high)
+    }
+    return ladder
+  }
+}
+
+private func encodingLayerJson(_ layer: VideoEncodingSettingsConfig) -> [String: Any] {
+  [
+    "maxBitrate": NSNumber(value: layer.maxBitrate),
+    "maxFramerate": NSNumber(value: layer.maxFramerate),
+    "scaleResolutionDownBy": NSNumber(value: layer.scaleResolutionDownBy),
+  ]
+}
+
+private func audioSendJson(_ settings: AudioSendSettings) -> [String: Any] {
+  [
+    "channelConfig": settings.channelConfig.rawValue,
+    "bitrate": settings.bitrate.map { NSNumber(value: $0) } ?? NSNull(),
+  ]
+}
+
+private func networkStatsBody(_ stats: NetworkStats) -> [String: Any] {
+  let latest = stats.stats.latest
+  return [
+    "quality": stats.quality,
+    "threshold": stats.threshold.rawValue,
+    "previousThreshold": stats.previousThreshold?.rawValue ?? NSNull(),
+    "stats": [
+      "latest": [
+        "receiveBitsPerSecond": numberOrNull(latest.receiveBitsPerSecond),
+        "sendBitsPerSecond": numberOrNull(latest.sendBitsPerSecond),
+        "timestamp": latest.timestamp.map { NSNumber(value: $0) } ?? NSNull(),
+        "videoRecvBitsPerSecond": numberOrNull(latest.videoRecvBitsPerSecond),
+        "videoSendBitsPerSecond": numberOrNull(latest.videoSendBitsPerSecond),
+        "videoRecvPacketLoss": numberOrNull(latest.videoRecvPacketLoss),
+        "videoSendPacketLoss": numberOrNull(latest.videoSendPacketLoss),
+        "totalRecvPacketLoss": numberOrNull(latest.totalRecvPacketLoss),
+        "totalSendPacketLoss": numberOrNull(latest.totalSendPacketLoss),
+      ],
+      "worstVideoReceivePacketLoss": numberOrNull(stats.stats.worstVideoReceivePacketLoss),
+      "worstVideoSendPacketLoss": numberOrNull(stats.stats.worstVideoSendPacketLoss),
+    ],
+  ]
+}
+
+private func numberOrNull(_ value: Double?) -> Any {
+  value.map { NSNumber(value: $0) } ?? NSNull()
+}
+
+private func recordingStatusJson(_ status: RecordingStatus) -> [String: Any] {
+  [
+    "streamId": status.streamID.uuidString,
+    "recordingId": status.recordingID?.uuidString ?? NSNull(),
+    "startedBy": status.startedBy.map { normalizeParticipantId($0.uuidString) } ?? NSNull(),
+    "layout": status.layout.map { layoutJson($0) } ?? NSNull(),
+  ]
+}
+
+private func liveStreamStatusJson(_ status: LiveStreamStatus) -> [String: Any] {
+  [
+    "streamId": status.streamID.uuidString,
+    "startedBy": status.startedBy.map { normalizeParticipantId($0.uuidString) } ?? NSNull(),
+    "layout": status.layout.map { layoutJson($0) } ?? NSNull(),
+  ]
+}
+
+private func layoutJson(_ layout: StreamingLayout) -> [String: Any] {
+  switch layout {
+  case .default(let value):
+    var body: [String: Any] = ["preset": "default"]
+    if let maxCamStreams = value.maxCamStreams {
+      body["maxCamStreams"] = maxCamStreams
+    }
+    return body
+  case .audioOnly:
+    return ["preset": "audioOnly"]
+  case .rawTracksAudioOnly:
+    return ["preset": "rawTracksAudioOnly"]
+  case .activeParticipant:
+    return ["preset": "activeParticipant"]
+  case .singleParticipant(let value):
+    return [
+      "preset": "singleParticipant",
+      "sessionId": normalizeParticipantId(value.sessionID.uuidString),
+    ]
+  case .portrait(let value):
+    var body: [String: Any] = ["preset": "portrait", "variant": value.variant.rawValue]
+    if let maxCamStreams = value.maxCamStreams {
+      body["maxCamStreams"] = maxCamStreams
+    }
+    return body
+  case .custom(let value):
+    var params: [String: Any] = [:]
+    for (key, param) in value.compositionParams {
+      params[key.stringValue] = compositionParamJson(param)
+    }
+    var body: [String: Any] = [
+      "preset": "custom",
+      "compositionId": value.compositionID.stringValue,
+      "compositionParams": params,
+    ]
+    if let assets = value.sessionAssets {
+      var mapped: [String: String] = [:]
+      for (key, url) in assets {
+        mapped[key.stringValue] = url.absoluteString
+      }
+      body["sessionAssets"] = mapped
+    }
+    return body
+  }
+}
+
+private func compositionParamJson(_ param: CustomStreamingCompositionParam) -> Any {
+  switch param {
+  case .boolean(let value): return value
+  case .float(let value): return value
+  case .integer(let value): return value
+  case .string(let value): return value
+  }
+}
+
+private func jsonValueObject(_ object: [String: JSONValue]) -> [String: Any] {
+  object.mapValues { jsonValue($0) }
+}
+
+private func jsonValue(_ value: JSONValue) -> Any {
+  switch value {
+  case .null: return NSNull()
+  case .bool(let flag): return flag
+  case .number(let number): return NSDecimalNumber(decimal: number)
+  case .string(let text): return text
+  case .array(let values): return values.map { jsonValue($0) }
+  case .object(let object): return jsonValueObject(object)
+  }
 }
 
 private func joinSettings(_ clientSettings: [String: Any]) -> ClientSettingsUpdate {
@@ -1456,8 +1858,11 @@ private func publishingUpdate(_ payload: [String: Any]) -> Result<PublishingSett
     case .failure(let message): return .failure(message)
     }
   }
-  if let microphone = payload["microphone"] as? [String: Any], let enabled = microphone["isPublishing"] as? Bool {
-    publishing.microphone = .set(MicrophonePublishingSettingsUpdate(isPublishing: .set(enabled)))
+  if let microphone = payload["microphone"] as? [String: Any] {
+    switch audioPublishingUpdate(microphone) {
+    case .success(let update): publishing.microphone = .set(update)
+    case .failure(let message): return .failure(message)
+    }
   }
   if let screen = payload["screenVideo"] as? [String: Any] {
     switch videoPublishingUpdate(screen) {
@@ -1477,11 +1882,10 @@ private func publishingUpdate(_ payload: [String: Any]) -> Result<PublishingSett
   if let customAudio = payload["customAudio"] as? [String: Any] {
     for (name, value) in customAudio {
       guard let track = value as? [String: Any] else { continue }
-      var update = CustomAudioPublishingSettingsUpdate()
-      if let enabled = track["isPublishing"] as? Bool {
-        update.isPublishing = .set(enabled)
+      switch customAudioPublishingUpdate(track) {
+      case .success(let update): publishing.customAudio[name] = update
+      case .failure(let message): return .failure(message)
       }
-      publishing.customAudio[name] = update
     }
   }
   return .success(publishing)
@@ -1542,6 +1946,18 @@ private func videoSendUpdate(_ payload: [String: Any]) -> Result<VideoSendSettin
       update.adaptiveLayerMaxBitrate = .set(cap.uint32Value)
     }
   }
+  if let quality = payload["maxQuality"] as? String {
+    guard let maxQuality = VideoSendSettingsMaxQuality(rawValue: quality) else {
+      return .failure(wireError(code: "daily", message: "Unknown maxQuality \(quality)"))
+    }
+    update.maxQuality = .set(maxQuality)
+  }
+  if let encodings = payload["encodings"] as? [String: Any] {
+    switch encodingsUpdate(encodings) {
+    case .success(let value): update.encodings = .set(value)
+    case .failure(let message): return .failure(message)
+    }
+  }
   return .success(update)
 }
 
@@ -1555,4 +1971,485 @@ private func devicesJson(_ devices: Devices) -> [String: Any] {
     "speaker": list(devices.speaker),
     "audio": list(devices.audio),
   ]
+}
+
+private struct PreparedVideoSettings {
+  var update = VideoMediaTrackSettingsUpdate()
+  var changed = false
+}
+
+private func videoTrackSettings(_ camera: [String: Any]) -> PreparedVideoSettings {
+  var prepared = PreparedVideoSettings()
+  if camera.keys.contains("deviceId") {
+    prepared.changed = true
+    if camera["deviceId"] is NSNull {
+      prepared.update.deviceID = .fromDefaults
+    } else if let id = camera["deviceId"] as? String {
+      prepared.update.deviceID = .set(id)
+    }
+  }
+  if let width = camera["width"] as? NSNumber {
+    prepared.changed = true
+    prepared.update.width = .set(width.uint32Value)
+  }
+  if let height = camera["height"] as? NSNumber {
+    prepared.changed = true
+    prepared.update.height = .set(height.uint32Value)
+  }
+  if let frameRate = camera["frameRate"] as? NSNumber {
+    prepared.changed = true
+    prepared.update.frameRate = .set(frameRate.doubleValue)
+  }
+  if let facing = camera["facingMode"] as? String, let mode = MediaTrackFacingMode(rawValue: facing) {
+    prepared.changed = true
+    prepared.update.facingMode = .set(mode)
+  }
+  if let torch = camera["torch"] as? Bool {
+    prepared.changed = true
+    prepared.update.torch = .set(torch)
+  }
+  if let zoom = camera["zoom"] as? NSNumber {
+    prepared.changed = true
+    prepared.update.zoom = .set(zoom.doubleValue)
+  }
+  return prepared
+}
+
+private func audioPublishingUpdate(_ json: [String: Any]) -> Result<MicrophonePublishingSettingsUpdate, String> {
+  var update = MicrophonePublishingSettingsUpdate()
+  if let enabled = json["isPublishing"] as? Bool {
+    update.isPublishing = .set(enabled)
+  }
+  if let send = json["sendSettings"] as? [String: Any] {
+    switch audioSendUpdate(send) {
+    case .success(let settings): update.sendSettings = .set(settings)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  return .success(update)
+}
+
+private func customAudioPublishingUpdate(_ json: [String: Any]) -> Result<CustomAudioPublishingSettingsUpdate, String> {
+  var update = CustomAudioPublishingSettingsUpdate()
+  if let enabled = json["isPublishing"] as? Bool {
+    update.isPublishing = .set(enabled)
+  }
+  if let send = json["sendSettings"] as? [String: Any] {
+    switch audioSendUpdate(send) {
+    case .success(let settings): update.sendSettings = .set(settings)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  return .success(update)
+}
+
+private func audioSendUpdate(_ json: [String: Any]) -> Result<AudioSendSettingsUpdate, String> {
+  if let quality = json["quality"] as? String {
+    guard let preset = AudioSendQuality(rawValue: quality) else {
+      return .failure(wireError(code: "daily", message: "Unknown audio quality \(quality)"))
+    }
+    return .success(.quality(preset))
+  }
+  var config = AudioSendSettingsConfigUpdate()
+  if let channel = json["channelConfig"] as? String {
+    guard let value = AudioSendSettingsChannelConfig(rawValue: channel) else {
+      return .failure(wireError(code: "daily", message: "Unknown audio channel \(channel)"))
+    }
+    config.channelConfig = .set(value)
+  }
+  if json.keys.contains("bitrate") {
+    if json["bitrate"] is NSNull {
+      config.bitrate = .fromDefaults
+    } else if let bits = json["bitrate"] as? NSNumber {
+      config.bitrate = .set(bits.uint32Value)
+    }
+  }
+  return .success(.config(config))
+}
+
+private func encodingsUpdate(_ json: [String: Any]) -> Result<VideoEncodingSettingsUpdate, String> {
+  if let mode = json["mode"] as? String {
+    guard mode == "adaptiveHEVC" else {
+      return .failure(wireError(code: "unsupportedEncoding", message: "Unknown encodings mode \(mode)"))
+    }
+    return .success(.mode(.adaptiveHEVC))
+  }
+  let order = ["low", "medium", "high"]
+  let present = order.filter { json[$0] != nil }
+  let allowed = [["low"], ["low", "medium"], ["low", "medium", "high"]]
+  guard allowed.contains(present) else {
+    return .failure(wireError(
+      code: "unsupportedEncoding",
+      message: "An encodings ladder is low, low and medium, or low, medium, and high"
+    ))
+  }
+  var ladder = VideoEncodingSettingsByQualityUpdate()
+  switch encodingLayer(json["low"]) {
+  case .success(let layer): ladder.low = .set(layer)
+  case .failure(let message): return .failure(message)
+  }
+  if json["medium"] != nil {
+    switch encodingLayer(json["medium"]) {
+    case .success(let layer): ladder.medium = .set(layer)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  if json["high"] != nil {
+    switch encodingLayer(json["high"]) {
+    case .success(let layer): ladder.high = .set(layer)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  return .success(.config(ladder))
+}
+
+private func encodingLayer(_ value: Any?) -> Result<VideoEncodingSettingsConfigUpdate, String> {
+  guard let json = value as? [String: Any],
+        let bitrate = json["maxBitrate"] as? NSNumber,
+        let framerate = json["maxFramerate"] as? NSNumber,
+        let scale = json["scaleResolutionDownBy"] as? NSNumber else {
+    return .failure(wireError(
+      code: "unsupportedEncoding",
+      message: "An encoding layer needs maxBitrate, maxFramerate, and scaleResolutionDownBy"
+    ))
+  }
+  return .success(VideoEncodingSettingsConfigUpdate(
+    maxBitrate: .set(bitrate.uint32Value),
+    maxFramerate: .set(framerate.doubleValue),
+    scaleResolutionDownBy: .set(scale.doubleValue)
+  ))
+}
+
+private func mediaSubscriptionUpdate(_ json: [String: Any]) -> Result<MediaSubscriptionSettingsUpdate, String> {
+  var update = MediaSubscriptionSettingsUpdate()
+  if let camera = json["camera"] {
+    switch videoSubscriptionUpdate(camera) {
+    case .success(let value): update.camera = .set(value)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  if let microphone = json["microphone"] {
+    switch audioSubscriptionUpdate(microphone) {
+    case .success(let value): update.microphone = .set(value)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  if let screenVideo = json["screenVideo"] {
+    switch videoSubscriptionUpdate(screenVideo) {
+    case .success(let value): update.screenVideo = .set(value)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  if let screenAudio = json["screenAudio"] {
+    switch audioSubscriptionUpdate(screenAudio) {
+    case .success(let value): update.screenAudio = .set(value)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  if let custom = json["customVideo"] as? [String: Any] {
+    for (name, value) in custom {
+      switch videoSubscriptionUpdate(value) {
+      case .success(let track): update.customVideo[name] = .set(track)
+      case .failure(let message): return .failure(message)
+      }
+    }
+  }
+  if let custom = json["customAudio"] as? [String: Any] {
+    for (name, value) in custom {
+      switch audioSubscriptionUpdate(value) {
+      case .success(let track): update.customAudio[name] = .set(track)
+      case .failure(let message): return .failure(message)
+      }
+    }
+  }
+  return .success(update)
+}
+
+private func videoSubscriptionUpdate(_ value: Any) -> Result<CameraSubscriptionSettingsUpdate, String> {
+  if let name = value as? String {
+    guard let state = SubscriptionState(rawValue: name) else {
+      return .failure(wireError(code: "daily", message: "Unknown subscription state \(name)"))
+    }
+    return .success(CameraSubscriptionSettingsUpdate(subscriptionState: .set(state)))
+  }
+  guard let json = value as? [String: Any] else {
+    return .failure(wireError(code: "daily", message: "A video subscription must be a state or an object"))
+  }
+  var update = CameraSubscriptionSettingsUpdate()
+  if let name = json["subscriptionState"] as? String {
+    guard let state = SubscriptionState(rawValue: name) else {
+      return .failure(wireError(code: "daily", message: "Unknown subscription state \(name)"))
+    }
+    update.subscriptionState = .set(state)
+  }
+  if let receive = json["receiveSettings"] as? [String: Any] {
+    if receive["maxQuality"] is NSNull {
+      update.receiveSettings = .set(VideoReceiveSettingsUpdate(maxQuality: .fromDefaults))
+    } else if let name = receive["maxQuality"] as? String, let quality = VideoReceiveSettingsMaxQuality(rawValue: name) {
+      update.receiveSettings = .set(VideoReceiveSettingsUpdate(maxQuality: .set(quality)))
+    } else if receive["maxQuality"] != nil {
+      return .failure(wireError(code: "daily", message: "maxQuality is low, medium, or high"))
+    }
+  }
+  return .success(update)
+}
+
+private func audioSubscriptionUpdate(_ value: Any) -> Result<MicrophoneSubscriptionSettingsUpdate, String> {
+  guard let name = value as? String, let state = SubscriptionState(rawValue: name) else {
+    return .failure(wireError(code: "daily", message: "An audio subscription state must be subscribed, staged, or unsubscribed"))
+  }
+  return .success(MicrophoneSubscriptionSettingsUpdate(subscriptionState: .set(state)))
+}
+
+private func subscriptionUpdatesById(_ json: [String: Any]?) -> Result<SubscriptionSettingsUpdatesByID?, String> {
+  guard let json else { return .success(nil) }
+  var updates = SubscriptionSettingsUpdatesByID()
+  for (rawId, value) in json {
+    guard let id = ParticipantID(uuidString: rawId), let body = value as? [String: Any] else {
+      return .failure(wireError(code: "daily", message: "A participant subscription needs an id"))
+    }
+    switch subscriptionSettingsUpdate(body) {
+    case .failure(let message): return .failure(message)
+    case .success(let update): updates[id] = .set(update)
+    }
+  }
+  return .success(updates)
+}
+
+private func subscriptionUpdatesByProfile(_ json: [String: Any]?) -> Result<SubscriptionSettingsUpdatesByProfile?, String> {
+  guard let json else { return .success(nil) }
+  var updates = SubscriptionSettingsUpdatesByProfile()
+  for (name, value) in json {
+    guard let profile = subscriptionProfile(name), let body = value as? [String: Any] else {
+      return .failure(wireError(code: "daily", message: "Unknown subscription profile \(name)"))
+    }
+    switch subscriptionSettingsUpdate(body) {
+    case .failure(let message): return .failure(message)
+    case .success(let update): updates[profile] = .set(update)
+    }
+  }
+  return .success(updates)
+}
+
+private func profileSettingsUpdates(_ json: [String: Any]?) -> Result<SubscriptionProfileSettingsUpdatesByProfile, String> {
+  guard let json else {
+    return .failure(wireError(code: "daily", message: "updateSubscriptionProfiles requires profiles"))
+  }
+  var updates = SubscriptionProfileSettingsUpdatesByProfile()
+  for (name, value) in json {
+    guard let profile = subscriptionProfile(name), let body = value as? [String: Any] else {
+      return .failure(wireError(code: "daily", message: "Unknown subscription profile \(name)"))
+    }
+    switch mediaSubscriptionUpdate(body) {
+    case .failure(let message): return .failure(message)
+    case .success(let media): updates[profile] = .set(media)
+    }
+  }
+  return .success(updates)
+}
+
+private func subscriptionSettingsUpdate(_ json: [String: Any]) -> Result<SubscriptionSettingsUpdate, String> {
+  var update = SubscriptionSettingsUpdate()
+  if json.keys.contains("profile") {
+    if json["profile"] is NSNull {
+      update.profile = .fromDefaults
+    } else if let name = json["profile"] as? String, let profile = subscriptionProfile(name) {
+      update.profile = .set(profile)
+    } else {
+      return .failure(wireError(code: "daily", message: "Unknown subscription profile"))
+    }
+  }
+  if let media = json["media"] as? [String: Any] {
+    switch mediaSubscriptionUpdate(media) {
+    case .failure(let message): return .failure(message)
+    case .success(let value): update.media = .set(value)
+    }
+  }
+  return .success(update)
+}
+
+private func subscriptionProfile(_ name: String) -> SubscriptionProfile? {
+  guard let data = "\"\(name)\"".data(using: .utf8) else { return nil }
+  return try? JSONDecoder().decode(SubscriptionProfile.self, from: data)
+}
+
+private func canReceiveUpdate(_ json: [String: Any]) -> CanReceivePermissionUpdate? {
+  CanReceivePermissionUpdate(
+    base: (json["base"] as? [String: Any]).flatMap { canReceiveFull($0) },
+    byUserId: partialReceiveMap(json["byUserId"] as? [String: Any]),
+    byParticipantId: partialReceiveMap(json["byParticipantId"] as? [String: Any])
+  )
+}
+
+private func canReceiveFull(_ json: [String: Any]) -> CanReceiveMediaPermissionFull? {
+  guard let camera = json["camera"] as? Bool,
+        let microphone = json["microphone"] as? Bool,
+        let screenVideo = json["screenVideo"] as? Bool,
+        let screenAudio = json["screenAudio"] as? Bool else { return nil }
+  return CanReceiveMediaPermissionFull(
+    camera: camera,
+    microphone: microphone,
+    screenVideo: screenVideo,
+    screenAudio: screenAudio,
+    customVideo: boolMap(json["customVideo"]),
+    customAudio: boolMap(json["customAudio"])
+  )
+}
+
+private func partialReceiveMap(_ json: [String: Any]?) -> [String: CanReceiveMediaPermissionPartial]? {
+  guard let json else { return nil }
+  var mapped: [String: CanReceiveMediaPermissionPartial] = [:]
+  for (key, value) in json {
+    guard let body = value as? [String: Any] else { continue }
+    mapped[key] = canReceivePartial(body)
+  }
+  return mapped
+}
+
+private func canReceivePartial(_ json: [String: Any]) -> CanReceiveMediaPermissionPartial {
+  CanReceiveMediaPermissionPartial(
+    camera: json["camera"] as? Bool,
+    microphone: json["microphone"] as? Bool,
+    screenVideo: json["screenVideo"] as? Bool,
+    screenAudio: json["screenAudio"] as? Bool,
+    customVideo: json["customVideo"] == nil ? nil : boolMap(json["customVideo"]),
+    customAudio: json["customAudio"] == nil ? nil : boolMap(json["customAudio"])
+  )
+}
+
+private func boolMap(_ value: Any?) -> [String: Bool] {
+  guard let object = value as? [String: Any] else { return [:] }
+  var mapped: [String: Bool] = [:]
+  for (key, item) in object {
+    if let flag = item as? Bool {
+      mapped[key] = flag
+    }
+  }
+  return mapped
+}
+
+private func endpointing(_ value: Any?) -> TranscriptionEndpointingSetting? {
+  if let enabled = value as? Bool {
+    return .enabled(enabled)
+  }
+  if let object = value as? [String: Any], let period = object["silencePeriodMs"] as? NSNumber {
+    return .enabledWithCustomSilencePeriodMs(period.intValue)
+  }
+  return nil
+}
+
+private func jsonValues(_ object: [String: Any]) -> [String: JSONValue] {
+  var mapped: [String: JSONValue] = [:]
+  for (key, value) in object {
+    if let converted = jsonValueFromAny(value) {
+      mapped[key] = converted
+    }
+  }
+  return mapped
+}
+
+private func jsonValueFromAny(_ value: Any) -> JSONValue? {
+  if value is NSNull { return .null }
+  if let number = value as? NSNumber {
+    if CFGetTypeID(number) == CFBooleanGetTypeID() {
+      return .bool(number.boolValue)
+    }
+    return .number(number.decimalValue)
+  }
+  if let text = value as? String { return .string(text) }
+  if let array = value as? [Any] { return .array(array.compactMap { jsonValueFromAny($0) }) }
+  if let object = value as? [String: Any] { return .object(jsonValues(object)) }
+  return nil
+}
+
+private func streamingSettingsResult(_ json: [String: Any]?) -> Result<StreamingSettings?, String> {
+  guard let json else { return .success(nil) }
+  let video = (json["video"] as? [String: Any]).map { videoJson in
+    VideoStreamingSettings(
+      width: (videoJson["width"] as? NSNumber)?.intValue,
+      height: (videoJson["height"] as? NSNumber)?.intValue,
+      fps: (videoJson["fps"] as? NSNumber)?.doubleValue,
+      bitrate: (videoJson["bitrate"] as? NSNumber)?.intValue,
+      backgroundColor: videoJson["backgroundColor"] as? String
+    )
+  }
+  switch streamingLayout(json["layout"] as? [String: Any]) {
+  case .failure(let message): return .failure(message)
+  case .success(let layout): return .success(StreamingSettings(video: video, layout: layout))
+  }
+}
+
+private func streamingLayout(_ json: [String: Any]?) -> Result<StreamingLayout?, String> {
+  guard let json else { return .success(nil) }
+  guard let preset = json["preset"] as? String else {
+    return .failure(wireError(code: "daily", message: "A streaming layout needs a preset"))
+  }
+  switch preset {
+  case "default":
+    return .success(.default(DefaultStreamingLayout(maxCamStreams: (json["maxCamStreams"] as? NSNumber)?.intValue)))
+  case "audioOnly":
+    return .success(.audioOnly)
+  case "rawTracksAudioOnly":
+    return .success(.rawTracksAudioOnly)
+  case "activeParticipant":
+    return .success(.activeParticipant)
+  case "singleParticipant":
+    guard let session = json["sessionId"] as? String, let id = ParticipantID(uuidString: session) else {
+      return .failure(wireError(code: "daily", message: "singleParticipant needs a sessionId"))
+    }
+    return .success(.singleParticipant(SingleParticipantStreamingLayout(sessionID: id)))
+  case "portrait":
+    guard let name = json["variant"] as? String, let variant = PortraitStreamingLayoutVariant(rawValue: name) else {
+      return .failure(wireError(code: "daily", message: "portrait variant is vertical or inset"))
+    }
+    return .success(.portrait(PortraitStreamingLayout(
+      variant: variant,
+      maxCamStreams: (json["maxCamStreams"] as? NSNumber)?.intValue
+    )))
+  case "custom":
+    guard let compositionId = json["compositionId"] as? String else {
+      return .failure(wireError(code: "daily", message: "A custom layout needs a compositionId"))
+    }
+    var params: [CustomStreamingCompositionParamID: CustomStreamingCompositionParam] = [:]
+    if let raw = json["compositionParams"] as? [String: Any] {
+      for (key, value) in raw {
+        guard let param = compositionParam(value) else {
+          return .failure(wireError(code: "daily", message: "Composition param \(key) must be a boolean, number, or string"))
+        }
+        params[CustomStreamingCompositionParamID(stringValue: key)] = param
+      }
+    }
+    var assets: KeyedSettings<CustomStreamingSessionAssetID, URL>?
+    if let raw = json["sessionAssets"] as? [String: String] {
+      var mapped: [CustomStreamingSessionAssetID: URL] = [:]
+      for (key, value) in raw {
+        if let url = URL(string: value) {
+          mapped[CustomStreamingSessionAssetID(stringValue: key)] = url
+        }
+      }
+      assets = KeyedSettings(mapped)
+    }
+    return .success(.custom(CustomStreamingLayout(
+      compositionID: StreamCompositionID(stringValue: compositionId),
+      compositionParams: KeyedSettings(params),
+      sessionAssets: assets
+    )))
+  default:
+    return .failure(wireError(code: "daily", message: "Unknown streaming layout \(preset)"))
+  }
+}
+
+private func compositionParam(_ value: Any) -> CustomStreamingCompositionParam? {
+  if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+    return .boolean(number.boolValue)
+  }
+  if let text = value as? String { return .string(text) }
+  if let number = value as? NSNumber {
+    let double = number.doubleValue
+    if double.rounded() == double && abs(double) < Double(Int.max) {
+      return .integer(number.intValue)
+    }
+    return .float(double)
+  }
+  return nil
 }

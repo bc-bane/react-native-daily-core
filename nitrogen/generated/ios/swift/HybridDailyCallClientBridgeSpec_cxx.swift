@@ -350,4 +350,28 @@ open class HybridDailyCallClientBridgeSpec_cxx {
       return bridge.create_Result_std__shared_ptr_Promise_void___(__exceptionPtr)
     }
   }
+  
+  @inline(__always)
+  public final func captureVideoFrame(clientId: Double, participantId: std.string, videoSource: std.string, onFrame: bridge.Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double) -> bridge.Result_std__shared_ptr_Promise_void___ {
+    do {
+      let __result = try self.__implementation.captureVideoFrame(clientId: clientId, participantId: String(participantId), videoSource: String(videoSource), onFrame: { () -> (Double, Double, ArrayBuffer, ArrayBuffer, ArrayBuffer, Double, Double, Double, Double, Double) -> Void in
+        let __wrappedFunction = bridge.wrap_Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double(onFrame)
+        return { (__width: Double, __height: Double, __dataY: ArrayBuffer, __dataU: ArrayBuffer, __dataV: ArrayBuffer, __strideY: Double, __strideU: Double, __strideV: Double, __rotation: Double, __timestampNs: Double) -> Void in
+          __wrappedFunction.call(__width, __height, __dataY, __dataU, __dataV, __strideY, __strideU, __strideV, __rotation, __timestampNs)
+        }
+      }())
+      let __resultCpp = { () -> bridge.std__shared_ptr_Promise_void__ in
+        let __promise = bridge.create_std__shared_ptr_Promise_void__()
+        let __promiseHolder = bridge.wrap_std__shared_ptr_Promise_void__(__promise)
+        __result
+          .then({ __result in __promiseHolder.resolve() })
+          .catch({ __error in __promiseHolder.reject(__error.toCpp()) })
+        return __promise
+      }()
+      return bridge.create_Result_std__shared_ptr_Promise_void___(__resultCpp)
+    } catch (let __error) {
+      let __exceptionPtr = __error.toCpp()
+      return bridge.create_Result_std__shared_ptr_Promise_void___(__exceptionPtr)
+    }
+  }
 }

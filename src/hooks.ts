@@ -31,10 +31,12 @@ const emptySendSettings: VideoSendSettings = {
   preferredCodec: 'vp8',
   startBitrate: 1_000_000,
   adaptiveLayerMaxBitrate: null,
+  maxQuality: 'high',
+  encodings: null,
 };
 const emptyPublishing: PublishingSettings = {
   camera: {isPublishing: false, sendSettings: emptySendSettings},
-  microphone: {isPublishing: false},
+  microphone: {isPublishing: false, sendSettings: {channelConfig: 'mono', bitrate: null}},
   screenVideo: {isPublishing: false, sendSettings: emptySendSettings},
 };
 const emptyDevices: AvailableDevices = {camera: [], microphone: [], speaker: [], audio: []};

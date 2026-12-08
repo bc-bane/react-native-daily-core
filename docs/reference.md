@@ -69,7 +69,7 @@ interface JoinOptions {
 }
 ```
 
-`callConfigFor` resolves to `CallConfiguration`: `roomName`, `isOwner`, `initialCameraEnabled`, `initialMicrophoneEnabled`, `recordingMode`, expiration and not-before timestamps (`roomExpiration`, `tokenExpiration`, `roomNotBefore`, `tokenNotBefore`), `ejectAtRoomExpiration`, `ejectAtTokenExpiration`, `terseLoggingEnabled`, `initialUserName`, `userId`, and `permissionsOnJoin` (`hasPresence`, `canSend`, `canAdmin`, `canReceive.base` for the four standard tracks).
+`callConfigFor` and `callConfiguration()` resolve to `CallConfiguration`: `roomName`, `isOwner`, `initialCameraEnabled`, `initialMicrophoneEnabled`, `recordingMode`, expiration and not-before timestamps (`roomExpiration`, `tokenExpiration`, `roomNotBefore`, `tokenNotBefore`), `ejectAtRoomExpiration`, `ejectAtTokenExpiration`, `terseLoggingEnabled`, `initialUserName`, `userId`, and `permissionsOnJoin` (`hasPresence`, `canSend`, `canAdmin`, `canReceive` with `base`, `byUserId`, `byParticipantId`, and custom-track maps). `callConfiguration()` is the joined room. `callConfigurationUpdated` refreshes it. `callConfigFor` is the pre-join fetch.
 
 ## Participants
 
@@ -99,9 +99,10 @@ await call.setUserName('Ada');
 | Method | Arguments |
 | --- | --- |
 | `setInputsEnabled` | `{ camera?: boolean; microphone?: boolean }` |
-| `updateInputs` | `{ camera?: { isEnabled?, facingMode? }, microphone?: { isEnabled? }, screenVideo?: { isEnabled? } }` |
+| `updateInputs` | `{ camera?: { isEnabled?, deviceId?, width?, height?, frameRate?, facingMode?, torch?, zoom? }, microphone?: { isEnabled?, deviceId? }, screenVideo?: { isEnabled? } }` |
 | `setIsPublishing` | `{ camera?: boolean; microphone?: boolean }` |
-| `updatePublishing` | `{ camera?, microphone?, screenVideo?, customVideo?: { [name]: { isPublishing?, sendSettings? } }, customAudio?: { [name]: { isPublishing? } } }` |
+| `updatePublishing` | `{ camera?, microphone?, screenVideo?, customVideo?: { [name]: { isPublishing?, sendSettings? } }, customAudio?: { [name]: { isPublishing?, sendSettings? } } }` |
+| `captureVideoFrame` | `(participantId, videoSource) => Promise` of one I420 frame. Rejects with `invalidFrame` when that track is not `playable`. |
 | `addCustomVideoTrack` / `updateCustomVideoTrack` / `removeCustomVideoTrack` | A track name and a `CustomVideoSource`. Remove takes the name. |
 | `addCustomAudioTrack` / `updateCustomAudioTrack` / `removeCustomAudioTrack` | A track name and a `CustomAudioSource`. Remove takes the name. |
 | `setCameraTorch` | `enabled: boolean` |
@@ -112,7 +113,7 @@ await call.setUserName('Ada');
 
 `facingMode` is `user` or `environment`.
 
-`sendSettings` is `{ allowAdaptiveLayers?, preferredCodec?, startBitrate?, adaptiveLayerMaxBitrate? }`. `preferredCodec` is `vp8`, `vp9`, `h264`, or `h265`. `h265` is iOS and rejects on Android with `unsupportedCodec`. `null` on `preferredCodec` or `adaptiveLayerMaxBitrate` clears that field. `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` report the four fields. Which value to pick, and what the defaults already do, is in [Media](media.md#what-the-camera-sends).
+Video `sendSettings` is `{ allowAdaptiveLayers?, preferredCodec?, startBitrate?, adaptiveLayerMaxBitrate?, maxQuality?, encodings? }`. `preferredCodec` is `vp8`, `vp9`, `h264`, or `h265`. `h265` is iOS and rejects on Android with `unsupportedCodec`. `encodings` is `{mode: 'adaptiveHEVC'}` on iOS, or a ladder of `low`, `low` and `medium`, or all three. Android rejects the mode with `unsupportedEncoding`. `null` on `preferredCodec`, `adaptiveLayerMaxBitrate`, or a receive `maxQuality` clears that field. Audio `sendSettings` is `{channelConfig?, bitrate?}` or `{quality: 'speech' | 'music'}`. Which value to pick is in [Media](media.md#what-the-camera-sends).
 
 `clientSettings.connection.initialReceiveBitrate` is bits per second, from 30000 to 4294967295, default 1000000. When to set it is in [What you download](media.md#what-you-download).
 
@@ -136,10 +137,14 @@ await call.setSubscriptionState(participantId, {
 });
 
 await call.setSubscriptionProfile(participantId, 'base');
+await call.updateSubscriptions({participants: {[participantId]: {media: {camera: 'staged'}}}});
+await call.updateSubscriptionProfiles({gallery: {camera: 'subscribed', microphone: 'subscribed'}});
 
 await call.updatePermissions(participantId, {
   hasPresence: true,
   canSend: ['camera', 'microphone'],
+  canAdmin: ['participants'],
+  canReceive: {base: {camera: true, microphone: true, screenVideo: false, screenAudio: false}},
 });
 
 await call.updateRemoteParticipants([
@@ -149,7 +154,7 @@ await call.updateRemoteParticipants([
 await call.ejectRemoteParticipants([participantId]);
 ```
 
-`canSend` values: `camera`, `microphone`, `screenVideo`, `screenAudio`, `customVideo`, `customAudio`. The array is the full allowed set.
+`canSend` values: `camera`, `microphone`, `screenVideo`, `screenAudio`, `customVideo`, `customAudio`. The array is the full allowed set. `canAdmin` is `participants`, `streaming`, `transcription`. A video subscription is a state string or `{subscriptionState?, receiveSettings?: {maxQuality?}}`.
 
 | Getter | Event |
 | --- | --- |
@@ -182,7 +187,8 @@ await call.stopScreenShare();
 ## Recording, live streaming, transcription
 
 ```ts
-const recording = await call.startRecording({streamId, forceNew});
+const recording = await call.startRecording({streamId, forceNew, streamingSettings: {layout: {preset: 'default'}}});
+await call.updateRecording({layout: {preset: 'activeParticipant'}, streamId: recording.streamId});
 await call.stopRecording(recording.streamId);
 
 const live = await call.startLiveStream({
@@ -193,6 +199,7 @@ const live = await call.startLiveStream({
 });
 await call.addLiveStreamingEndpoints({streamId: live.streamId, preconfigured: ['backup']});
 await call.removeLiveStreamingEndpoints({streamId: live.streamId, preconfigured: ['backup']});
+await call.updateLiveStream({layout: {preset: 'portrait', variant: 'vertical'}, streamId: live.streamId});
 await call.stopLiveStream(live.streamId);
 
 await call.startTranscription({
@@ -201,19 +208,24 @@ await call.startTranscription({
   profanityFilter: false,
   punctuate: true,
   includeRawResponse: false,
+  redact: ['pci'],
+  endpointing: true,
+  extra: {numerals: true},
 });
 await call.stopTranscription();
 ```
 
 | Event | Payload |
 | --- | --- |
-| `recordingStarted` / `recordingStopped` | `{ streamId }` |
+| `recordingStarted` | `{ streamId, recordingId, startedBy, layout }` |
+| `recordingStopped` | `{ streamId }` |
 | `recordingError` | `{ streamId, message }` |
-| `liveStreamStarted` / `liveStreamStopped` | `{ streamId }` |
+| `liveStreamStarted` | `{ streamId, startedBy, layout }` |
+| `liveStreamStopped` | `{ streamId }` |
 | `liveStreamError` / `liveStreamWarning` | `{ streamId, message }` |
-| `transcriptionStarted` | SDK object |
+| `transcriptionStarted` | `{ transcriptId, startedBy, language, model }` |
 | `transcriptionStopped` | `{ stoppedByError }` |
-| `transcriptionMessage` | `{ participantId, text, timestamp }` |
+| `transcriptionMessage` | `{ participantId, text, timestamp, rawResponse? }` |
 | `transcriptionError` | `{ message }` |
 
 ## Audio levels and network
@@ -228,7 +240,7 @@ await call.stopRemoteParticipantsAudioLevelObserver();
 call.remoteParticipantsAudioLevel();
 ```
 
-`intervalMs` of `0` uses the SDK default. These getters do not wake React hooks. `networkStats()` does, via `networkStatsUpdated`, and is `{ quality, threshold, previousThreshold } | null`. `networkConnectionStatusUpdated` is an event only: `{ status }`.
+`intervalMs` of `0` uses the SDK default. These getters do not wake React hooks. `networkStats()` does, via `networkStatsUpdated`, and is `{ quality, threshold, previousThreshold, stats } | null`. `stats` is the latest send and receive bits per second, packet loss, and the two worst video-loss figures. `networkConnectionStatusUpdated` is an event only: `{ status }`. A track `state` of `off` includes `offReasons`.
 
 ## Events
 

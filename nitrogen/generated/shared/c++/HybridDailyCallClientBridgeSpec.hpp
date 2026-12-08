@@ -27,6 +27,7 @@ namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
 #include <memory>
 #include "HybridDailyCustomVideoSourceSpec.hpp"
 #include "HybridDailyCustomAudioSourceSpec.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
 
 namespace margelo::nitro::daily {
 
@@ -71,6 +72,7 @@ namespace margelo::nitro::daily {
       virtual std::shared_ptr<Promise<void>> addCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) = 0;
       virtual std::shared_ptr<Promise<void>> updateCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) = 0;
       virtual std::shared_ptr<Promise<void>> removeCustomAudioTrack(double clientId, const std::string& name) = 0;
+      virtual std::shared_ptr<Promise<void>> captureVideoFrame(double clientId, const std::string& participantId, const std::string& videoSource, const std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>& onFrame) = 0;
 
     protected:
       // Hybrid Setup

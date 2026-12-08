@@ -30,7 +30,9 @@ await call.updateInputs({
 });
 ```
 
-`facingMode` is `user` (front) or `environment` (back). Flipping the camera does not require a new `VideoView`. Keep `mirror` true for the local front camera and false for the back camera, or the preview feels backwards.
+`facingMode` is `user` (front) or `environment` (back). The same camera object also accepts `deviceId`, `width`, `height`, and `frameRate`. `null` for `deviceId` returns the camera to the SDK default. Torch and zoom can be set here as well as through `setCameraTorch` and `setCameraZoom`. The microphone object accepts `isEnabled` and `deviceId`. `setAudioDevice` is still the playback route, not the microphone.
+
+`inputs().camera.settings` reports the active `deviceId`, `width`, `height`, `frameRate`, `facingMode`, `torch`, and `zoom`. `inputs().microphone.settings.deviceId` is the capture device. Flipping the camera does not require a new `VideoView`. Keep `mirror` true for the local front camera and false for the back camera, or the preview feels backwards.
 
 ```tsx
 const [facing, setFacing] = useState<'user' | 'environment'>('user');
@@ -42,7 +44,7 @@ async function flip() {
 }
 ```
 
-The SDK does not echo the current facing mode back through `inputs()`, so the screen keeps that piece of state. If `updateInputs` rejects, leave the previous facing in place.
+Read the facing mode back from `inputs().camera.settings.facingMode` after `inputsUpdated`. If `updateInputs` rejects, leave the previous facing in place.
 
 Torch and zoom apply to the active camera. They reject when the device cannot do them (front camera and torch, for example). Catch that and show a short note rather than treating it as a dropped call.
 
@@ -81,7 +83,20 @@ Leave `updatePublishing` unset for a normal call. The SDK then publishes VP8, st
 
 Call `updatePublishing` when you need a different codec, a different opening bitrate, or a ceiling on that ramp. Omitted keys stay as they are. `null` on `preferredCodec` or `adaptiveLayerMaxBitrate` clears a value you set earlier. Once `updatePublishing` resolves, `publishing().camera.sendSettings` is what the SDK is using. `publishing().screenVideo.sendSettings` is the same shape for the share. A system-call hold uses `setIsPublishing` and leaves the codec and bitrate in place.
 
-The encodings ladder (`maxQuality` and the per-layer encodings) stays on the SDK default. That includes the iOS `adaptiveHEVC` mode, which publishes H.265 together with an H.264 fallback. `preferredCodec: 'h265'` is a single H.265 encoding, which is a different choice.
+`sendSettings` also carries `maxQuality` and `encodings`. Those are the simulcast ladder. They are separate from the capture size on `updateInputs` and from `receiveSettings.maxQuality` on a subscription.
+
+| Knob | What it changes |
+| --- | --- |
+| `updateInputs` `width`, `height`, `frameRate` | The camera capture size, before the encoder. |
+| `encodings` | How that capture is scaled into the layers the SFU forwards. |
+| `maxQuality` on publish | The highest layer this client will send: `low`, `medium`, or `high`. |
+| `receiveSettings.maxQuality` | The highest layer this client will download for one remote video. |
+
+A ladder is `low`, or `low` and `medium`, or all three. Each layer has `maxBitrate`, `maxFramerate`, and `scaleResolutionDownBy`. Leave `encodings` unset to keep the SDK ladder. `publishing().camera.sendSettings.encodings` is `null` until the SDK reports one, and `maxQuality` defaults to `high`.
+
+`encodings: {mode: 'adaptiveHEVC'}` is the iOS mode that publishes H.265 together with an H.264 fallback. Android rejects that mode with `unsupportedEncoding`. `preferredCodec: 'h265'` is a different choice: one H.265 encoding and no fallback.
+
+Microphone and custom audio `sendSettings` are `{channelConfig, bitrate}` or `{quality: 'speech' | 'music'}`. `speech` is mono. `music` is stereo at 192000 bits per second. `bitrate: null` clears a bitrate you set. The snapshot always reports `channelConfig` and `bitrate`.
 
 ### Codec
 
@@ -188,7 +203,9 @@ slides.pushFrame({
 music.pushFrame({sampleRateHz: 48000, channelCount: 1, samples});
 ```
 
-Show it with the track name as `videoSource`. `participants().local.media.customVideo.slides` is the same `state` and `subscribed` shape as the camera. `publishing().customVideo.slides` reports whether it is going out.
+Show it with the track name as `videoSource`. `participants().local.media.customVideo.slides` is the same `state` and `subscribed` shape as the camera. When `state` is `off`, `offReasons` lists why: `user`, `remoteMute`, `bandwidth`, `sendPermission`, `receivePermission`. `publishing().customVideo.slides` reports whether it is going out.
+
+`captureVideoFrame(participantId, videoSource)` returns one I420 frame from a track whose state is `playable`. `videoSource` is `camera`, `screenVideo`, or a custom video name. The frame uses the same planes as `pushFrame`. A track that is not playable rejects with `invalidFrame`. This is one frame, for a snapshot or a still, not a continuous tap.
 
 ```tsx
 <VideoView client={call} participantId={local.id} videoSource="slides" />

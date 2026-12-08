@@ -14,6 +14,27 @@ const native = {
   addCustomAudioTrack: jest.fn(async () => undefined),
   updateCustomAudioTrack: jest.fn(async () => undefined),
   removeCustomAudioTrack: jest.fn(async () => undefined),
+  captureVideoFrame: jest.fn(
+    async (
+      _clientId: number,
+      _participantId: string,
+      _videoSource: string,
+      onFrame: (
+        width: number,
+        height: number,
+        dataY: ArrayBuffer,
+        dataU: ArrayBuffer,
+        dataV: ArrayBuffer,
+        strideY: number,
+        strideU: number,
+        strideV: number,
+        rotation: number,
+        timestampNs: number,
+      ) => void,
+    ) => {
+      onFrame(2, 2, new ArrayBuffer(4), new ArrayBuffer(1), new ArrayBuffer(1), 2, 1, 1, 90, 42);
+    },
+  ),
 };
 
 jest.mock('./NitroDailyCallClient', () => ({
@@ -430,5 +451,132 @@ describe('CallClient cache', () => {
         }),
       }),
     );
+  });
+
+  test('forwards input, publishing, subscription, permission, and cloud bodies', async () => {
+    const call = await createCall();
+    await call.updateInputs({
+      camera: {deviceId: 'cam', width: 1280, height: 720, frameRate: 30, facingMode: 'environment'},
+      microphone: {deviceId: 'mic'},
+    });
+    await call.updatePublishing({
+      camera: {
+        sendSettings: {
+          maxQuality: 'medium',
+          encodings: {mode: 'adaptiveHEVC'},
+        },
+      },
+      microphone: {sendSettings: {quality: 'music'}},
+    });
+    await call.setSubscriptionState('remote', {
+      camera: {subscriptionState: 'subscribed', receiveSettings: {maxQuality: 'low'}},
+      customAudio: {music: 'unsubscribed'},
+    });
+    await call.updateSubscriptions({
+      participants: {remote: {media: {camera: 'staged'}}},
+    });
+    await call.updateSubscriptionProfiles({
+      gallery: {camera: 'subscribed', microphone: 'subscribed'},
+    });
+    await call.updatePermissions('remote', {
+      canAdmin: ['streaming'],
+      canReceive: {
+        base: {camera: true, microphone: true, screenVideo: false, screenAudio: false},
+      },
+    });
+    await call.startRecording({
+      streamingSettings: {layout: {preset: 'activeParticipant'}},
+    });
+    await call.updateRecording({layout: {preset: 'default', maxCamStreams: 4}});
+    await call.updateLiveStream({layout: {preset: 'portrait', variant: 'inset'}});
+    await call.startTranscription({
+      redact: ['pci'],
+      endpointing: {silencePeriodMs: 400},
+      extra: {numerals: true},
+    });
+
+    const payloads = native.perform.mock.calls.map(callArgs => ({
+      action: callArgs[1],
+      body: JSON.parse(String(callArgs[2])),
+    }));
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        {
+          action: 'updateInputs',
+          body: {
+            camera: {deviceId: 'cam', width: 1280, height: 720, frameRate: 30, facingMode: 'environment'},
+            microphone: {deviceId: 'mic'},
+          },
+        },
+        {
+          action: 'updatePublishing',
+          body: {
+            camera: {sendSettings: {maxQuality: 'medium', encodings: {mode: 'adaptiveHEVC'}}},
+            microphone: {sendSettings: {quality: 'music'}},
+          },
+        },
+        {
+          action: 'setSubscriptionState',
+          body: {
+            participantId: 'remote',
+            camera: {subscriptionState: 'subscribed', receiveSettings: {maxQuality: 'low'}},
+            customAudio: {music: 'unsubscribed'},
+          },
+        },
+        {
+          action: 'updateSubscriptions',
+          body: {participants: {remote: {media: {camera: 'staged'}}}},
+        },
+        {
+          action: 'updateSubscriptionProfiles',
+          body: {profiles: {gallery: {camera: 'subscribed', microphone: 'subscribed'}}},
+        },
+        {
+          action: 'updatePermissions',
+          body: {
+            participantId: 'remote',
+            canAdmin: ['streaming'],
+            canReceive: {
+              base: {camera: true, microphone: true, screenVideo: false, screenAudio: false},
+            },
+          },
+        },
+        {
+          action: 'startRecording',
+          body: {streamingSettings: {layout: {preset: 'activeParticipant'}}},
+        },
+        {
+          action: 'updateRecording',
+          body: {layout: {preset: 'default', maxCamStreams: 4}},
+        },
+        {
+          action: 'updateLiveStream',
+          body: {layout: {preset: 'portrait', variant: 'inset'}},
+        },
+        {
+          action: 'startTranscription',
+          body: {redact: ['pci'], endpointing: {silencePeriodMs: 400}, extra: {numerals: true}},
+        },
+      ]),
+    );
+  });
+
+  test('captureVideoFrame resolves the I420 callback', async () => {
+    const call = await createCall();
+    const frame = await call.captureVideoFrame('remote', 'camera');
+    expect(native.captureVideoFrame).toHaveBeenCalledWith(
+      call.id,
+      'remote',
+      'camera',
+      expect.any(Function),
+    );
+    expect(frame).toMatchObject({width: 2, height: 2, strideY: 2, rotation: 90, timestampNs: 42});
+    expect(frame.dataY.byteLength).toBe(4);
+  });
+
+  test('callConfigurationUpdated replaces the cached configuration', async () => {
+    const call = await createCall();
+    emit(call.id, 'callConfigurationUpdated', {callConfiguration: {roomName: 'studio'}});
+    expect(call.callConfiguration()).toEqual({roomName: 'studio'});
   });
 });

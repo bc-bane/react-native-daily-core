@@ -12,6 +12,7 @@ import com.facebook.jni.HybridData
 import com.facebook.proguard.annotations.DoNotStrip
 import dalvik.annotation.optimization.FastNative
 import com.margelo.nitro.core.Promise
+import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.HybridObject
 
 /**
@@ -92,6 +93,15 @@ abstract class HybridDailyCallClientBridgeSpec: HybridObject() {
   @DoNotStrip
   @Keep
   abstract fun removeCustomAudioTrack(clientId: Double, name: String): Promise<Unit>
+  
+  abstract fun captureVideoFrame(clientId: Double, participantId: String, videoSource: String, onFrame: (width: Double, height: Double, dataY: ArrayBuffer, dataU: ArrayBuffer, dataV: ArrayBuffer, strideY: Double, strideU: Double, strideV: Double, rotation: Double, timestampNs: Double) -> Unit): Promise<Unit>
+  
+  @DoNotStrip
+  @Keep
+  private fun captureVideoFrame_cxx(clientId: Double, participantId: String, videoSource: String, onFrame: Func_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double): Promise<Unit> {
+    val __result = captureVideoFrame(clientId, participantId, videoSource, onFrame)
+    return __result
+  }
 
   // Default implementation of `HybridObject.toString()`
   override fun toString(): String {

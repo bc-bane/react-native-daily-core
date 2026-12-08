@@ -46,4 +46,21 @@ export interface DailyCallClientBridge
     source: DailyCustomAudioSource,
   ): Promise<void>;
   removeCustomAudioTrack(clientId: number, name: string): Promise<void>;
+  captureVideoFrame(
+    clientId: number,
+    participantId: string,
+    videoSource: string,
+    onFrame: (
+      width: number,
+      height: number,
+      dataY: ArrayBuffer,
+      dataU: ArrayBuffer,
+      dataV: ArrayBuffer,
+      strideY: number,
+      strideU: number,
+      strideV: number,
+      rotation: number,
+      timestampNs: number,
+    ) => void,
+  ): Promise<void>;
 }

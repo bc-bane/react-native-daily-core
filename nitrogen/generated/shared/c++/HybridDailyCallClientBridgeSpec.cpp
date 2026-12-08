@@ -26,6 +26,7 @@ namespace margelo::nitro::daily {
       prototype.registerHybridMethod("addCustomAudioTrack", &HybridDailyCallClientBridgeSpec::addCustomAudioTrack);
       prototype.registerHybridMethod("updateCustomAudioTrack", &HybridDailyCallClientBridgeSpec::updateCustomAudioTrack);
       prototype.registerHybridMethod("removeCustomAudioTrack", &HybridDailyCallClientBridgeSpec::removeCustomAudioTrack);
+      prototype.registerHybridMethod("captureVideoFrame", &HybridDailyCallClientBridgeSpec::captureVideoFrame);
     });
   }
 

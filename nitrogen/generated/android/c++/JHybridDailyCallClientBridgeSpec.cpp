@@ -30,6 +30,9 @@ namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
 #include "JHybridDailyCustomVideoSourceSpec.hpp"
 #include "HybridDailyCustomAudioSourceSpec.hpp"
 #include "JHybridDailyCustomAudioSourceSpec.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
+#include "JFunc_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double.hpp"
+#include <NitroModules/JArrayBuffer.hpp>
 
 namespace margelo::nitro::daily {
 
@@ -190,6 +193,21 @@ namespace margelo::nitro::daily {
   std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::removeCustomAudioTrack(double clientId, const std::string& name) {
     static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */)>("removeCustomAudioTrack");
     auto __result = method(_javaPart, clientId, jni::make_jstring(name));
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::captureVideoFrame(double clientId, const std::string& participantId, const std::string& videoSource, const std::function<void(double /* width */, double /* height */, const std::shared_ptr<ArrayBuffer>& /* dataY */, const std::shared_ptr<ArrayBuffer>& /* dataU */, const std::shared_ptr<ArrayBuffer>& /* dataV */, double /* strideY */, double /* strideU */, double /* strideV */, double /* rotation */, double /* timestampNs */)>& onFrame) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* participantId */, jni::alias_ref<jni::JString> /* videoSource */, jni::alias_ref<JFunc_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double::javaobject> /* onFrame */)>("captureVideoFrame_cxx");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(participantId), jni::make_jstring(videoSource), JFunc_void_double_double_std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__std__shared_ptr_ArrayBuffer__double_double_double_double_double_cxx::fromCpp(onFrame));
     return [&]() {
       auto __promise = Promise<void>::create();
       __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
