@@ -101,7 +101,9 @@ await call.setUserName('Ada');
 | `setInputsEnabled` | `{ camera?: boolean; microphone?: boolean }` |
 | `updateInputs` | `{ camera?: { isEnabled?, facingMode? }, microphone?: { isEnabled? }, screenVideo?: { isEnabled? } }` |
 | `setIsPublishing` | `{ camera?: boolean; microphone?: boolean }` |
-| `updatePublishing` | `{ camera?: { isPublishing?, sendSettings? }, microphone?: { isPublishing? }, screenVideo?: { isPublishing?, sendSettings? } }` |
+| `updatePublishing` | `{ camera?, microphone?, screenVideo?, customVideo?: { [name]: { isPublishing?, sendSettings? } }, customAudio?: { [name]: { isPublishing? } } }` |
+| `addCustomVideoTrack` / `updateCustomVideoTrack` / `removeCustomVideoTrack` | A track name and a `CustomVideoSource`. Remove takes the name. |
+| `addCustomAudioTrack` / `updateCustomAudioTrack` / `removeCustomAudioTrack` | A track name and a `CustomAudioSource`. Remove takes the name. |
 | `setCameraTorch` | `enabled: boolean` |
 | `setCameraZoom` | `ratio: number` |
 | `setAudioDevice` | `deviceId: string` |

@@ -14,11 +14,18 @@ namespace ReactNativeDailyCore { class HybridDailyCallClientBridgeSpec_cxx; }
 
 // Forward declaration of `DailyCallClientEvent` to properly resolve imports.
 namespace margelo::nitro::daily { struct DailyCallClientEvent; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomVideoSourceSpec; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
 
 #include <NitroModules/Promise.hpp>
 #include <string>
 #include "DailyCallClientEvent.hpp"
 #include <functional>
+#include <memory>
+#include "HybridDailyCustomVideoSourceSpec.hpp"
+#include "HybridDailyCustomAudioSourceSpec.hpp"
 
 #include "ReactNativeDailyCore-Swift-Cxx-Umbrella.hpp"
 
@@ -109,6 +116,54 @@ namespace margelo::nitro::daily {
       if (__result.hasError()) [[unlikely]] {
         std::rethrow_exception(__result.error());
       }
+    }
+    inline std::shared_ptr<Promise<void>> addCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) override {
+      auto __result = _swiftPart.addCustomVideoTrack(std::forward<decltype(clientId)>(clientId), name, source);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<Promise<void>> updateCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) override {
+      auto __result = _swiftPart.updateCustomVideoTrack(std::forward<decltype(clientId)>(clientId), name, source);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<Promise<void>> removeCustomVideoTrack(double clientId, const std::string& name) override {
+      auto __result = _swiftPart.removeCustomVideoTrack(std::forward<decltype(clientId)>(clientId), name);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<Promise<void>> addCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) override {
+      auto __result = _swiftPart.addCustomAudioTrack(std::forward<decltype(clientId)>(clientId), name, source);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<Promise<void>> updateCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) override {
+      auto __result = _swiftPart.updateCustomAudioTrack(std::forward<decltype(clientId)>(clientId), name, source);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
+    }
+    inline std::shared_ptr<Promise<void>> removeCustomAudioTrack(double clientId, const std::string& name) override {
+      auto __result = _swiftPart.removeCustomAudioTrack(std::forward<decltype(clientId)>(clientId), name);
+      if (__result.hasError()) [[unlikely]] {
+        std::rethrow_exception(__result.error());
+      }
+      auto __value = std::move(__result.value());
+      return __value;
     }
 
   private:

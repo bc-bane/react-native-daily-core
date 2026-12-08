@@ -34,10 +34,14 @@ target_sources(
   ../nitrogen/generated/android/ReactNativeDailyCoreOnLoad.cpp
   # Shared Nitrogen C++ sources
   ../nitrogen/generated/shared/c++/HybridDailyCallClientBridgeSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridDailyCustomAudioSourceSpec.cpp
+  ../nitrogen/generated/shared/c++/HybridDailyCustomVideoSourceSpec.cpp
   ../nitrogen/generated/shared/c++/HybridDailyVideoViewSpec.cpp
   ../nitrogen/generated/shared/c++/views/HybridDailyVideoViewComponent.cpp
   # Android-specific Nitrogen C++ sources
   ../nitrogen/generated/android/c++/JHybridDailyCallClientBridgeSpec.cpp
+  ../nitrogen/generated/android/c++/JHybridDailyCustomAudioSourceSpec.cpp
+  ../nitrogen/generated/android/c++/JHybridDailyCustomVideoSourceSpec.cpp
   ../nitrogen/generated/android/c++/JHybridDailyVideoViewSpec.cpp
   ../nitrogen/generated/android/c++/views/JHybridDailyVideoViewStateUpdater.cpp
 )

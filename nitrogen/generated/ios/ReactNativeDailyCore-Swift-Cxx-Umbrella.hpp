@@ -12,13 +12,20 @@
 namespace margelo::nitro::daily { struct DailyCallClientEvent; }
 // Forward declaration of `HybridDailyCallClientBridgeSpec` to properly resolve imports.
 namespace margelo::nitro::daily { class HybridDailyCallClientBridgeSpec; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomVideoSourceSpec; }
 // Forward declaration of `HybridDailyVideoViewSpec` to properly resolve imports.
 namespace margelo::nitro::daily { class HybridDailyVideoViewSpec; }
 
 // Include C++ defined types
 #include "DailyCallClientEvent.hpp"
 #include "HybridDailyCallClientBridgeSpec.hpp"
+#include "HybridDailyCustomAudioSourceSpec.hpp"
+#include "HybridDailyCustomVideoSourceSpec.hpp"
 #include "HybridDailyVideoViewSpec.hpp"
+#include <NitroModules/ArrayBuffer.hpp>
 #include <NitroModules/Promise.hpp>
 #include <NitroModules/Result.hpp>
 #include <exception>
@@ -39,6 +46,10 @@ namespace margelo::nitro::daily { class HybridDailyVideoViewSpec; }
 // Forward declarations of Swift defined types
 // Forward declaration of `HybridDailyCallClientBridgeSpec_cxx` to properly resolve imports.
 namespace ReactNativeDailyCore { class HybridDailyCallClientBridgeSpec_cxx; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec_cxx` to properly resolve imports.
+namespace ReactNativeDailyCore { class HybridDailyCustomAudioSourceSpec_cxx; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec_cxx` to properly resolve imports.
+namespace ReactNativeDailyCore { class HybridDailyCustomVideoSourceSpec_cxx; }
 // Forward declaration of `HybridDailyVideoViewSpec_cxx` to properly resolve imports.
 namespace ReactNativeDailyCore { class HybridDailyVideoViewSpec_cxx; }
 

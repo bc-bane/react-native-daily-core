@@ -74,7 +74,7 @@ interface Participant {
 }
 ```
 
-`media` is the four tracks Daily always models. There is no `MediaStreamTrack`. To show someone, pass their id to `VideoView`. To hear them, do nothing: microphone and screen audio play inside the SDK.
+`media` always includes camera, microphone, screen video, and screen audio. Custom tracks appear on `customVideo` and `customAudio`, keyed by the name you registered. There is no `MediaStreamTrack`. To show someone, pass their id to `VideoView`. To hear them, do nothing: microphone, screen audio, and a published custom audio track play inside the SDK.
 
 ### Media state
 

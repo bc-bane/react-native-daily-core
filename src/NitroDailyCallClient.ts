@@ -2,6 +2,8 @@ import {getHostComponent, NitroModules} from 'react-native-nitro-modules';
 import type {ComponentType} from 'react';
 import type {StyleProp, ViewStyle} from 'react-native';
 import type {DailyCallClientBridge} from './specs/DailyCallClientBridge.nitro';
+import type {DailyCustomAudioSource} from './specs/DailyCustomAudioSource.nitro';
+import type {DailyCustomVideoSource} from './specs/DailyCustomVideoSource.nitro';
 import type {DailyVideoViewProps} from './specs/DailyVideoView.nitro';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 import DailyVideoViewConfig from '../nitrogen/generated/shared/json/DailyVideoViewConfig.json';
@@ -22,6 +24,12 @@ export interface DailyCallClientNativeModule {
   createClient(): Promise<number>;
   destroyClient(clientId: number): void;
   perform(clientId: number, action: string, payloadJson: string): Promise<string>;
+  addCustomVideoTrack(clientId: number, name: string, source: DailyCustomVideoSource): Promise<void>;
+  updateCustomVideoTrack(clientId: number, name: string, source: DailyCustomVideoSource): Promise<void>;
+  removeCustomVideoTrack(clientId: number, name: string): Promise<void>;
+  addCustomAudioTrack(clientId: number, name: string, source: DailyCustomAudioSource): Promise<void>;
+  updateCustomAudioTrack(clientId: number, name: string, source: DailyCustomAudioSource): Promise<void>;
+  removeCustomAudioTrack(clientId: number, name: string): Promise<void>;
 }
 
 export interface DailyVideoViewComponentProps extends DailyVideoViewProps {

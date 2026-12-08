@@ -68,6 +68,30 @@ abstract class HybridDailyCallClientBridgeSpec: HybridObject() {
     val __result = setRemoteAudioLevelsListener(listener)
     return __result
   }
+  
+  @DoNotStrip
+  @Keep
+  abstract fun addCustomVideoTrack(clientId: Double, name: String, source: HybridDailyCustomVideoSourceSpec): Promise<Unit>
+  
+  @DoNotStrip
+  @Keep
+  abstract fun updateCustomVideoTrack(clientId: Double, name: String, source: HybridDailyCustomVideoSourceSpec): Promise<Unit>
+  
+  @DoNotStrip
+  @Keep
+  abstract fun removeCustomVideoTrack(clientId: Double, name: String): Promise<Unit>
+  
+  @DoNotStrip
+  @Keep
+  abstract fun addCustomAudioTrack(clientId: Double, name: String, source: HybridDailyCustomAudioSourceSpec): Promise<Unit>
+  
+  @DoNotStrip
+  @Keep
+  abstract fun updateCustomAudioTrack(clientId: Double, name: String, source: HybridDailyCustomAudioSourceSpec): Promise<Unit>
+  
+  @DoNotStrip
+  @Keep
+  abstract fun removeCustomAudioTrack(clientId: Double, name: String): Promise<Unit>
 
   // Default implementation of `HybridObject.toString()`
   override fun toString(): String {

@@ -9,10 +9,15 @@
 
 // Forward declaration of `DailyCallClientEvent` to properly resolve imports.
 namespace margelo::nitro::daily { struct DailyCallClientEvent; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomVideoSourceSpec; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
 
 #include <NitroModules/Promise.hpp>
 #include <NitroModules/JPromise.hpp>
 #include <string>
+#include <NitroModules/JUnit.hpp>
 #include "DailyCallClientEvent.hpp"
 #include <functional>
 #include "JFunc_void_DailyCallClientEvent.hpp"
@@ -20,6 +25,11 @@ namespace margelo::nitro::daily { struct DailyCallClientEvent; }
 #include "JDailyCallClientEvent.hpp"
 #include "JFunc_void_double_double_std__string.hpp"
 #include "JFunc_void_double_std__string.hpp"
+#include <memory>
+#include "HybridDailyCustomVideoSourceSpec.hpp"
+#include "JHybridDailyCustomVideoSourceSpec.hpp"
+#include "HybridDailyCustomAudioSourceSpec.hpp"
+#include "JHybridDailyCustomAudioSourceSpec.hpp"
 
 namespace margelo::nitro::daily {
 
@@ -101,6 +111,96 @@ namespace margelo::nitro::daily {
   void JHybridDailyCallClientBridgeSpec::setRemoteAudioLevelsListener(const std::function<void(double /* clientId */, const std::string& /* levelsJson */)>& listener) {
     static const auto method = _javaPart->javaClassStatic()->getMethod<void(jni::alias_ref<JFunc_void_double_std__string::javaobject> /* listener */)>("setRemoteAudioLevelsListener_cxx");
     method(_javaPart, JFunc_void_double_std__string_cxx::fromCpp(listener));
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::addCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */, jni::alias_ref<JHybridDailyCustomVideoSourceSpec::JavaPart> /* source */)>("addCustomVideoTrack");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(name), std::dynamic_pointer_cast<JHybridDailyCustomVideoSourceSpec>(source)->getJavaPart());
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::updateCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */, jni::alias_ref<JHybridDailyCustomVideoSourceSpec::JavaPart> /* source */)>("updateCustomVideoTrack");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(name), std::dynamic_pointer_cast<JHybridDailyCustomVideoSourceSpec>(source)->getJavaPart());
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::removeCustomVideoTrack(double clientId, const std::string& name) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */)>("removeCustomVideoTrack");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(name));
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::addCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */, jni::alias_ref<JHybridDailyCustomAudioSourceSpec::JavaPart> /* source */)>("addCustomAudioTrack");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(name), std::dynamic_pointer_cast<JHybridDailyCustomAudioSourceSpec>(source)->getJavaPart());
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::updateCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */, jni::alias_ref<JHybridDailyCustomAudioSourceSpec::JavaPart> /* source */)>("updateCustomAudioTrack");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(name), std::dynamic_pointer_cast<JHybridDailyCustomAudioSourceSpec>(source)->getJavaPart());
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
+  }
+  std::shared_ptr<Promise<void>> JHybridDailyCallClientBridgeSpec::removeCustomAudioTrack(double clientId, const std::string& name) {
+    static const auto method = _javaPart->javaClassStatic()->getMethod<jni::local_ref<JPromise::javaobject>(double /* clientId */, jni::alias_ref<jni::JString> /* name */)>("removeCustomAudioTrack");
+    auto __result = method(_javaPart, clientId, jni::make_jstring(name));
+    return [&]() {
+      auto __promise = Promise<void>::create();
+      __result->cthis()->addOnResolvedListener([=](const jni::alias_ref<jni::JObject>& /* unit */) {
+        __promise->resolve();
+      });
+      __result->cthis()->addOnRejectedListener([=](const jni::alias_ref<jni::JThrowable>& __throwable) {
+        jni::JniException __jniError(__throwable);
+        __promise->reject(std::make_exception_ptr(__jniError));
+      });
+      return __promise;
+    }();
   }
 
 } // namespace margelo::nitro::daily

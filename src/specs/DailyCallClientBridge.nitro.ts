@@ -1,4 +1,6 @@
 import type {HybridObject} from 'react-native-nitro-modules';
+import type {DailyCustomAudioSource} from './DailyCustomAudioSource.nitro';
+import type {DailyCustomVideoSource} from './DailyCustomVideoSource.nitro';
 
 export interface DailyCallClientEvent {
   clientId: number;
@@ -22,4 +24,26 @@ export interface DailyCallClientBridge
   setRemoteAudioLevelsListener(
     listener: (clientId: number, levelsJson: string) => void,
   ): void;
+  addCustomVideoTrack(
+    clientId: number,
+    name: string,
+    source: DailyCustomVideoSource,
+  ): Promise<void>;
+  updateCustomVideoTrack(
+    clientId: number,
+    name: string,
+    source: DailyCustomVideoSource,
+  ): Promise<void>;
+  removeCustomVideoTrack(clientId: number, name: string): Promise<void>;
+  addCustomAudioTrack(
+    clientId: number,
+    name: string,
+    source: DailyCustomAudioSource,
+  ): Promise<void>;
+  updateCustomAudioTrack(
+    clientId: number,
+    name: string,
+    source: DailyCustomAudioSource,
+  ): Promise<void>;
+  removeCustomAudioTrack(clientId: number, name: string): Promise<void>;
 }

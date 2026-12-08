@@ -103,7 +103,7 @@ The native `CallClient` in SDK 0.42.0 is a smaller surface than `daily-js`. This
 | --- | --- |
 | `startDialOut`, dial-in, DTMF, SIP transfer | `daily-js`, or the Daily REST API from your server. Not on the mobile CallClient. |
 | Waiting room, knocking, `requestAccess` | `daily-js`. |
-| Pass your own camera or microphone track into the call | `daily-js`, via `react-native-webrtc`. The native SDKs can take custom sources. This JavaScript API does not, because there is no track object to pass. |
+| Publish video or audio that is not the device camera or microphone | `CustomVideoSource` and `CustomAudioSource`, then `addCustomVideoTrack` / `addCustomAudioTrack`. Frames are I420 and 16-bit PCM, passed through Nitro into the SDK’s custom source. `daily-js` takes a `MediaStreamTrack` from `react-native-webrtc` instead. This call never creates that object. |
 | Daily’s video processor plugin, background blur, or a frame tap for your own renderer | The native SDKs. Not wrapped here. `daily-js` can process a `MediaStreamTrack` in JavaScript. |
 | Pre-call network, websocket, and peer-connection tests | `daily-js`. |
 | `setUserData`, `geo()`, meeting session state | `daily-js`. |
@@ -133,8 +133,8 @@ Rows are the decision, not a score. “Pro” means an advantage of choosing tha
 | Background calls | Pro: the SDK audio session plus the iOS `audio` background mode and the Android ongoing-call foreground service. | Pro: battle-tested with `react-native-background-timer` keeping the JS client alive. Con: a muted call and a suspended JS runtime are a failure mode you have to design for. |
 | System phone UI | Pro: optional CallKit, PushKit, and Android Core-Telecom. Incoming room URL joins before React mounts. Lock-screen mute and hold drive the same inputs and publishing the UI reads. | Con: no CallKit or Telecom integration. Incoming UI is yours. |
 | API you already know | Pro: matches native `CallClient` docs. Hooks cover the snapshot. | Pro: matches `daily-js` docs and existing web code. Event names, `Daily.createCallObject`, and track fields are the ones a web team already uses. |
-| Feature surface | Con: no dial-out, waiting room, raw tracks, pre-call tests, `setUserData`, live layout updates, or `updateTranscription`. Owner actions of that kind belong on your server or stay on `daily-js`. | Pro: the full `daily-js` client, including those methods. |
-| Custom media | Con: no `getUserMedia`, no `RTCView`, no injecting a processed track. | Pro: `mediaDevices` and tracks are re-exported. Filters and custom sources are possible. |
+| Feature surface | Con: no dial-out, waiting room, `MediaStreamTrack`, pre-call tests, `setUserData`, live layout updates, or `updateTranscription`. Owner actions of that kind belong on your server or stay on `daily-js`. | Pro: the full `daily-js` client, including those methods. |
+| Custom media | Pro: `CustomVideoSource` and `CustomAudioSource` publish I420 and 16-bit PCM through the native SDK. Con: no `getUserMedia` and no `MediaStreamTrack`. | Pro: `mediaDevices` and tracks are re-exported. Filters can run on the track object. |
 | Sharing code with web | Con: `CallClient` is not a `DailyCall`. Shared modules need a seam. | Pro: React Native and web can share call-object patterns, event names, and helpers. |
 | React Native versions | Con: 0.82 or newer, New Architecture only, React 19, iOS 16.4. | Pro: supports the React Native range Daily currently publishes for that package, including apps that are not on 0.82. |
 | Who publishes it | Con: this repository. You bump the Daily iOS pod and `co.daily:client` when you want SDK fixes. | Pro: Daily publishes and supports it as their React Native SDK. |
@@ -155,7 +155,7 @@ Stay on `@daily-co/react-native-daily-js` when most of these are true:
 
 - The app cannot move to React Native 0.82.
 - A large amount of call logic is shared with a web `daily-js` app and rewriting the seam is the larger project.
-- The product uses dial-out, a waiting room, custom tracks, or daily-js test and session APIs on the device.
+- The product uses dial-out, a waiting room, a `MediaStreamTrack`, or daily-js test and session APIs on the device.
 - You need Daily to be the publisher of the React Native SDK you ship.
 
 The two packages should not be imported together. They pull different WebRTC stacks and different native audio sessions. Pick one client per app.

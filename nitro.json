@@ -28,6 +28,26 @@
         "language": "kotlin",
         "implementationClassName": "HybridDailyVideoView"
       }
+    },
+    "DailyCustomVideoSource": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridDailyCustomVideoSource"
+      },
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridDailyCustomVideoSource"
+      }
+    },
+    "DailyCustomAudioSource": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridDailyCustomAudioSource"
+      },
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridDailyCustomAudioSource"
+      }
     }
   },
   "ignorePaths": ["**/node_modules"],

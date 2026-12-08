@@ -35,4 +35,28 @@ public final class ReactNativeDailyCoreAutolinking {
   public static func isDailyVideoViewRecyclable() -> Bool {
     return HybridDailyVideoView.self is any RecyclableView.Type
   }
+  
+  public static func createDailyCustomVideoSource() -> bridge.std__shared_ptr_HybridDailyCustomVideoSourceSpec_ {
+    let hybridObject = HybridDailyCustomVideoSource()
+    return { () -> bridge.std__shared_ptr_HybridDailyCustomVideoSourceSpec_ in
+      let __cxxWrapped = hybridObject.getCxxWrapper()
+      return __cxxWrapped.getCxxPart()
+    }()
+  }
+  
+  public static func isDailyCustomVideoSourceRecyclable() -> Bool {
+    return HybridDailyCustomVideoSource.self is any RecyclableView.Type
+  }
+  
+  public static func createDailyCustomAudioSource() -> bridge.std__shared_ptr_HybridDailyCustomAudioSourceSpec_ {
+    let hybridObject = HybridDailyCustomAudioSource()
+    return { () -> bridge.std__shared_ptr_HybridDailyCustomAudioSourceSpec_ in
+      let __cxxWrapped = hybridObject.getCxxWrapper()
+      return __cxxWrapped.getCxxPart()
+    }()
+  }
+  
+  public static func isDailyCustomAudioSourceRecyclable() -> Bool {
+    return HybridDailyCustomAudioSource.self is any RecyclableView.Type
+  }
 }

@@ -9,6 +9,7 @@ Guides for the methods that do ship: [Concepts](concepts.md) and [Reference](ref
 - Lifecycle: `join`, `leave`, `release`, `callState`, `callConfigFor`, `setUserName`, `setProxyUrl`, `setIceConfig`
 - Participants: `participants`, `participantCounts`, `activeSpeaker`, join / update / leave events
 - Inputs and publishing: `inputs`, `publishing`, `setInputsEnabled`, `updateInputs` (including camera `facingMode`), `setIsPublishing`, `updatePublishing` (`preferredCodec`, `allowAdaptiveLayers`, `startBitrate`, `adaptiveLayerMaxBitrate` on camera and screen video; `h265` on iOS), `clientSettings.connection.initialReceiveBitrate` on `join`, `setCameraTorch`, `setCameraZoom`, `setAudioDevice`, `availableDevices`
+- Custom sources: `CustomVideoSource` and `CustomAudioSource`, registered with `addCustomVideoTrack` and `addCustomAudioTrack`. Frames are I420 and 16-bit PCM. [Media](media.md#custom-tracks) is the guide.
 - Subscriptions: `subscriptions`, `subscriptionProfiles`, `setSubscriptionState`, `setSubscriptionProfile`
 - Moderation: `updatePermissions`, `updateRemoteParticipants`, `ejectRemoteParticipants`
 - Messages: `sendAppMessage`, `appMessage`, `appMessageFromRestApi`
@@ -38,6 +39,6 @@ These are absent from the 0.42.0 iOS and Android `CallClient`. Where Daily offer
 
 `updatePublishing` covers codec, Adaptive Bitrate, start bitrate, and the adaptive cap. The encodings ladder and `maxQuality` stay on the SDK default. That includes the iOS `adaptiveHEVC` encodings mode, which publishes H.265 together with an H.264 fallback. `preferredCodec: 'h265'` is the single-encoding path. [Media](media.md#what-the-camera-sends) explains which of the wrapped fields to set.
 
-Custom audio and video track sources stay out of this package. The native SDKs can accept them. This API does not take a raw WebRTC track, because the bridge does not expose `MediaStreamTrack`.
+`addCustomVideoTrack` and `addCustomAudioTrack` are the native source methods. The Nitro object is that source: video frames are I420 planes, and iOS converts them to the NV12 buffer the encoder takes; Android passes the planes to `CustomVideoSourceYUV420`. Audio is 16-bit PCM. This package still never creates a JavaScript `MediaStreamTrack`.
 
 Daily Prebuilt, `daily-js` iframes, and `Daily.createCallObject` are a different product. [MIGRATION.md](../MIGRATION.md) maps that API onto this one.

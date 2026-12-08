@@ -19,6 +19,8 @@
 #include "JFunc_void_DailyCallClientEvent.hpp"
 #include "JFunc_void_double_double_std__string.hpp"
 #include "JFunc_void_double_std__string.hpp"
+#include "JHybridDailyCustomAudioSourceSpec.hpp"
+#include "JHybridDailyCustomVideoSourceSpec.hpp"
 #include "JHybridDailyVideoViewSpec.hpp"
 #include "views/JHybridDailyVideoViewStateUpdater.hpp"
 #include <NitroModules/DefaultConstructableObject.hpp>
@@ -47,6 +49,22 @@ struct JHybridDailyVideoViewSpecImpl: public jni::JavaClass<JHybridDailyVideoVie
     return javaPart->getJHybridDailyVideoViewSpec();
   }
 };
+struct JHybridDailyCustomVideoSourceSpecImpl: public jni::JavaClass<JHybridDailyCustomVideoSourceSpecImpl, JHybridDailyCustomVideoSourceSpec::JavaPart> {
+  static constexpr auto kJavaDescriptor = "Lcom/margelo/nitro/daily/reactlibrary/HybridDailyCustomVideoSource;";
+  static std::shared_ptr<JHybridDailyCustomVideoSourceSpec> create() {
+    static const auto constructorFn = javaClassStatic()->getConstructor<JHybridDailyCustomVideoSourceSpecImpl::javaobject()>();
+    jni::local_ref<JHybridDailyCustomVideoSourceSpec::JavaPart> javaPart = javaClassStatic()->newObject(constructorFn);
+    return javaPart->getJHybridDailyCustomVideoSourceSpec();
+  }
+};
+struct JHybridDailyCustomAudioSourceSpecImpl: public jni::JavaClass<JHybridDailyCustomAudioSourceSpecImpl, JHybridDailyCustomAudioSourceSpec::JavaPart> {
+  static constexpr auto kJavaDescriptor = "Lcom/margelo/nitro/daily/reactlibrary/HybridDailyCustomAudioSource;";
+  static std::shared_ptr<JHybridDailyCustomAudioSourceSpec> create() {
+    static const auto constructorFn = javaClassStatic()->getConstructor<JHybridDailyCustomAudioSourceSpecImpl::javaobject()>();
+    jni::local_ref<JHybridDailyCustomAudioSourceSpec::JavaPart> javaPart = javaClassStatic()->newObject(constructorFn);
+    return javaPart->getJHybridDailyCustomAudioSourceSpec();
+  }
+};
 
 void registerAllNatives() {
   using namespace margelo::nitro;
@@ -57,6 +75,8 @@ void registerAllNatives() {
   margelo::nitro::daily::JFunc_void_DailyCallClientEvent_cxx::registerNatives();
   margelo::nitro::daily::JFunc_void_double_double_std__string_cxx::registerNatives();
   margelo::nitro::daily::JFunc_void_double_std__string_cxx::registerNatives();
+  margelo::nitro::daily::JHybridDailyCustomAudioSourceSpec::CxxPart::registerNatives();
+  margelo::nitro::daily::JHybridDailyCustomVideoSourceSpec::CxxPart::registerNatives();
   margelo::nitro::daily::JHybridDailyVideoViewSpec::CxxPart::registerNatives();
   margelo::nitro::daily::views::JHybridDailyVideoViewStateUpdater::registerNatives();
 
@@ -71,6 +91,18 @@ void registerAllNatives() {
     "DailyVideoView",
     []() -> std::shared_ptr<HybridObject> {
       return JHybridDailyVideoViewSpecImpl::create();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "DailyCustomVideoSource",
+    []() -> std::shared_ptr<HybridObject> {
+      return JHybridDailyCustomVideoSourceSpecImpl::create();
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "DailyCustomAudioSource",
+    []() -> std::shared_ptr<HybridObject> {
+      return JHybridDailyCustomAudioSourceSpecImpl::create();
     }
   );
 }

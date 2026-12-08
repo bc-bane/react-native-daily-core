@@ -8,6 +8,12 @@ const native = {
   perform: jest.fn(
     async (_clientId: number, _action: string, _payloadJson: string) => '{}',
   ),
+  addCustomVideoTrack: jest.fn(async () => undefined),
+  updateCustomVideoTrack: jest.fn(async () => undefined),
+  removeCustomVideoTrack: jest.fn(async () => undefined),
+  addCustomAudioTrack: jest.fn(async () => undefined),
+  updateCustomAudioTrack: jest.fn(async () => undefined),
+  removeCustomAudioTrack: jest.fn(async () => undefined),
 };
 
 jest.mock('./NitroDailyCallClient', () => ({
@@ -357,6 +363,21 @@ describe('CallClient cache', () => {
     });
     const call = await createCall();
     await expect(call.startScreenShare()).rejects.toMatchObject({code: 'screenShareDenied'});
+  });
+
+  test('custom tracks are registered by name and published with updatePublishing', async () => {
+    const call = await createCall();
+    const hybrid = {id: 'video'};
+    await call.addCustomVideoTrack('slides', {hybrid} as never);
+    await call.updatePublishing({customVideo: {slides: {isPublishing: true}}});
+    await call.removeCustomVideoTrack('slides');
+
+    expect(native.addCustomVideoTrack).toHaveBeenCalledWith(call.id, 'slides', hybrid);
+    expect(native.removeCustomVideoTrack).toHaveBeenCalledWith(call.id, 'slides');
+    const publishing = native.perform.mock.calls.find(args => args[1] === 'updatePublishing');
+    expect(JSON.parse(String(publishing?.[2]))).toEqual({
+      customVideo: {slides: {isPublishing: true}},
+    });
   });
 
   test('updatePublishing forwards send settings and join forwards the receive bitrate', async () => {

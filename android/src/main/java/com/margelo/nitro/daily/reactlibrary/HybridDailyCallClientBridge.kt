@@ -78,6 +78,64 @@ class HybridDailyCallClientBridge : HybridDailyCallClientBridgeSpec() {
     }
   }
 
+  override fun addCustomVideoTrack(clientId: Double, name: String, source: HybridDailyCustomVideoSourceSpec): Promise<Unit> {
+    val video = source as? HybridDailyCustomVideoSource
+      ?: return Promise.rejected(IllegalStateException(wireError("invalidFrame", "Unknown video source")))
+    return customTrack { callback ->
+      DailyClientRegistry.addCustomVideoTrack(clientId.toInt(), name, video.source(), callback)
+    }
+  }
+
+  override fun updateCustomVideoTrack(clientId: Double, name: String, source: HybridDailyCustomVideoSourceSpec): Promise<Unit> {
+    val video = source as? HybridDailyCustomVideoSource
+      ?: return Promise.rejected(IllegalStateException(wireError("invalidFrame", "Unknown video source")))
+    return customTrack { callback ->
+      DailyClientRegistry.updateCustomVideoTrack(clientId.toInt(), name, video.source(), callback)
+    }
+  }
+
+  override fun removeCustomVideoTrack(clientId: Double, name: String): Promise<Unit> {
+    return customTrack { callback ->
+      DailyClientRegistry.removeCustomVideoTrack(clientId.toInt(), name, callback)
+    }
+  }
+
+  override fun addCustomAudioTrack(clientId: Double, name: String, source: HybridDailyCustomAudioSourceSpec): Promise<Unit> {
+    val audio = source as? HybridDailyCustomAudioSource
+      ?: return Promise.rejected(IllegalStateException(wireError("invalidFrame", "Unknown audio source")))
+    return customTrack { callback ->
+      DailyClientRegistry.addCustomAudioTrack(clientId.toInt(), name, audio.source(), callback)
+    }
+  }
+
+  override fun updateCustomAudioTrack(clientId: Double, name: String, source: HybridDailyCustomAudioSourceSpec): Promise<Unit> {
+    val audio = source as? HybridDailyCustomAudioSource
+      ?: return Promise.rejected(IllegalStateException(wireError("invalidFrame", "Unknown audio source")))
+    return customTrack { callback ->
+      DailyClientRegistry.updateCustomAudioTrack(clientId.toInt(), name, audio.source(), callback)
+    }
+  }
+
+  override fun removeCustomAudioTrack(clientId: Double, name: String): Promise<Unit> {
+    return customTrack { callback ->
+      DailyClientRegistry.removeCustomAudioTrack(clientId.toInt(), name, callback)
+    }
+  }
+
+  private fun customTrack(run: ((String?, String?) -> Unit) -> Unit): Promise<Unit> {
+    return Promise.async {
+      suspendCoroutine { continuation ->
+        run { _, error ->
+          if (error != null) {
+            continuation.resumeWithException(IllegalStateException(error))
+          } else {
+            continuation.resume(Unit)
+          }
+        }
+      }
+    }
+  }
+
   override fun setEventListener(listener: (event: DailyCallClientEvent) -> Unit) {
     DailyClientRegistry.setEventListener(
       listenerOwner,

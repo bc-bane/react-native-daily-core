@@ -9,6 +9,8 @@
 
 // Include C++ implementation defined types
 #include "HybridDailyCallClientBridgeSpecSwift.hpp"
+#include "HybridDailyCustomAudioSourceSpecSwift.hpp"
+#include "HybridDailyCustomVideoSourceSpecSwift.hpp"
 #include "HybridDailyVideoViewSpecSwift.hpp"
 #include "ReactNativeDailyCore-Swift-Cxx-Umbrella.hpp"
 #include <NitroModules/NitroDefines.hpp>
@@ -61,6 +63,46 @@ namespace margelo::nitro::daily::bridge::swift {
     return [swiftClosure = std::move(swiftClosure)](double clientId, const std::string& levelsJson) mutable -> void {
       swiftClosure.call(clientId, levelsJson);
     };
+  }
+  
+  // pragma MARK: std::function<void()>
+  Func_void create_Func_void(void* NON_NULL swiftClosureWrapper) noexcept {
+    auto swiftClosure = ReactNativeDailyCore::Func_void::fromUnsafe(swiftClosureWrapper);
+    return [swiftClosure = std::move(swiftClosure)]() mutable -> void {
+      swiftClosure.call();
+    };
+  }
+  
+  // pragma MARK: std::shared_ptr<HybridDailyCustomVideoSourceSpec>
+  std::shared_ptr<HybridDailyCustomVideoSourceSpec> create_std__shared_ptr_HybridDailyCustomVideoSourceSpec_(void* NON_NULL swiftUnsafePointer) noexcept {
+    ReactNativeDailyCore::HybridDailyCustomVideoSourceSpec_cxx swiftPart = ReactNativeDailyCore::HybridDailyCustomVideoSourceSpec_cxx::fromUnsafe(swiftUnsafePointer);
+    return std::make_shared<margelo::nitro::daily::HybridDailyCustomVideoSourceSpecSwift>(swiftPart);
+  }
+  void* NON_NULL get_std__shared_ptr_HybridDailyCustomVideoSourceSpec_(std__shared_ptr_HybridDailyCustomVideoSourceSpec_ cppType) {
+    std::shared_ptr<margelo::nitro::daily::HybridDailyCustomVideoSourceSpecSwift> swiftWrapper = std::dynamic_pointer_cast<margelo::nitro::daily::HybridDailyCustomVideoSourceSpecSwift>(cppType);
+    #ifdef NITRO_DEBUG
+    if (swiftWrapper == nullptr) [[unlikely]] {
+      throw std::runtime_error("Class \"HybridDailyCustomVideoSourceSpec\" is not implemented in Swift!");
+    }
+    #endif
+    ReactNativeDailyCore::HybridDailyCustomVideoSourceSpec_cxx& swiftPart = swiftWrapper->getSwiftPart();
+    return swiftPart.toUnsafe();
+  }
+  
+  // pragma MARK: std::shared_ptr<HybridDailyCustomAudioSourceSpec>
+  std::shared_ptr<HybridDailyCustomAudioSourceSpec> create_std__shared_ptr_HybridDailyCustomAudioSourceSpec_(void* NON_NULL swiftUnsafePointer) noexcept {
+    ReactNativeDailyCore::HybridDailyCustomAudioSourceSpec_cxx swiftPart = ReactNativeDailyCore::HybridDailyCustomAudioSourceSpec_cxx::fromUnsafe(swiftUnsafePointer);
+    return std::make_shared<margelo::nitro::daily::HybridDailyCustomAudioSourceSpecSwift>(swiftPart);
+  }
+  void* NON_NULL get_std__shared_ptr_HybridDailyCustomAudioSourceSpec_(std__shared_ptr_HybridDailyCustomAudioSourceSpec_ cppType) {
+    std::shared_ptr<margelo::nitro::daily::HybridDailyCustomAudioSourceSpecSwift> swiftWrapper = std::dynamic_pointer_cast<margelo::nitro::daily::HybridDailyCustomAudioSourceSpecSwift>(cppType);
+    #ifdef NITRO_DEBUG
+    if (swiftWrapper == nullptr) [[unlikely]] {
+      throw std::runtime_error("Class \"HybridDailyCustomAudioSourceSpec\" is not implemented in Swift!");
+    }
+    #endif
+    ReactNativeDailyCore::HybridDailyCustomAudioSourceSpec_cxx& swiftPart = swiftWrapper->getSwiftPart();
+    return swiftPart.toUnsafe();
   }
   
   // pragma MARK: std::shared_ptr<HybridDailyCallClientBridgeSpec>

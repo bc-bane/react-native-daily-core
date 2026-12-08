@@ -15,11 +15,18 @@
 
 // Forward declaration of `DailyCallClientEvent` to properly resolve imports.
 namespace margelo::nitro::daily { struct DailyCallClientEvent; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomVideoSourceSpec; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
 
 #include <NitroModules/Promise.hpp>
 #include <string>
 #include "DailyCallClientEvent.hpp"
 #include <functional>
+#include <memory>
+#include "HybridDailyCustomVideoSourceSpec.hpp"
+#include "HybridDailyCustomAudioSourceSpec.hpp"
 
 namespace margelo::nitro::daily {
 
@@ -58,6 +65,12 @@ namespace margelo::nitro::daily {
       virtual void setEventListener(const std::function<void(const DailyCallClientEvent& /* event */)>& listener) = 0;
       virtual void setAudioLevelListener(const std::function<void(double /* clientId */, double /* audioLevel */, const std::string& /* participantId */)>& listener) = 0;
       virtual void setRemoteAudioLevelsListener(const std::function<void(double /* clientId */, const std::string& /* levelsJson */)>& listener) = 0;
+      virtual std::shared_ptr<Promise<void>> addCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) = 0;
+      virtual std::shared_ptr<Promise<void>> updateCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) = 0;
+      virtual std::shared_ptr<Promise<void>> removeCustomVideoTrack(double clientId, const std::string& name) = 0;
+      virtual std::shared_ptr<Promise<void>> addCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) = 0;
+      virtual std::shared_ptr<Promise<void>> updateCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) = 0;
+      virtual std::shared_ptr<Promise<void>> removeCustomAudioTrack(double clientId, const std::string& name) = 0;
 
     protected:
       // Hybrid Setup

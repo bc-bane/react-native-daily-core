@@ -153,6 +153,51 @@ await call.join({
 });
 ```
 
+## Custom tracks
+
+A custom track is video or audio that does not come from the device camera or microphone. Construct a `CustomVideoSource` or `CustomAudioSource`, register it by name, then publish that name. The source is a Nitro object. Daily attaches to it and receives native frames. There is no `MediaStreamTrack` to pass in.
+
+Video frames are I420. Width and height are positive even numbers. `dataY`, `dataU`, and `dataV` are the three planes, each with its stride. `rotation` is `0`, `90`, `180`, or `270`. `timestampNs` is the frame time in nanoseconds. Stereo audio is interleaved little-endian 16-bit PCM, one or two channels.
+
+A custom track is not sent until you publish it. `updatePublishing` takes the same `sendSettings` on a custom video track that it takes on the camera.
+
+```ts
+import {CustomVideoSource, CustomAudioSource} from 'react-native-daily-core';
+
+const slides = new CustomVideoSource();
+const music = new CustomAudioSource();
+await call.addCustomVideoTrack('slides', slides);
+await call.addCustomAudioTrack('music', music);
+await call.updatePublishing({
+  customVideo: {slides: {isPublishing: true}},
+  customAudio: {music: {isPublishing: true}},
+});
+
+slides.pushFrame({
+  width: 640,
+  height: 360,
+  dataY,
+  dataU,
+  dataV,
+  strideY: 640,
+  strideU: 320,
+  strideV: 320,
+  rotation: 0,
+  timestampNs: Date.now() * 1_000_000,
+});
+music.pushFrame({sampleRateHz: 48000, channelCount: 1, samples});
+```
+
+Show it with the track name as `videoSource`. `participants().local.media.customVideo.slides` is the same `state` and `subscribed` shape as the camera. `publishing().customVideo.slides` reports whether it is going out.
+
+```tsx
+<VideoView client={call} participantId={local.id} videoSource="slides" />
+```
+
+Push a frame only after `addCustomVideoTrack` or `addCustomAudioTrack` resolves. Doing it earlier rejects with `customTrackNotReady`. A bad plane size or a channel count other than 1 or 2 rejects with `invalidFrame`. `removeCustomVideoTrack('slides')` and `removeCustomAudioTrack('music')` drop the track. `updateCustomVideoTrack` and `updateCustomAudioTrack` replace the source and keep the name.
+
+iOS converts the I420 planes into the NV12 buffer Daily’s encoder consumes. Android hands the same planes to `CustomVideoSourceYUV420`. Both sides are the SDK’s custom-source API. The JavaScript format is I420 and 16-bit PCM on either platform.
+
 ## Initial state on join
 
 `join({ clientSettings: { camera, microphone } })` sets the input state as part of joining. Leaving a key out leaves the SDK default, which also depends on the room and the token (`initialCameraEnabled` and `initialMicrophoneEnabled` on `callConfigFor`). The receive bitrate in that same object is covered in [What you download](#what-you-download). Set the name first if the lobby collected one:

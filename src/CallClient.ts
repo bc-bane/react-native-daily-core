@@ -1,3 +1,4 @@
+import type {CustomAudioSource, CustomVideoSource} from './customSource';
 import {DailyCallError, toDailyCallError} from './errors';
 import {unwrapWire} from './contract/wire';
 import {
@@ -298,6 +299,30 @@ export class CallClient {
     return this.mutate('updatePublishing', update);
   }
 
+  addCustomVideoTrack(name: string, source: CustomVideoSource): Promise<void> {
+    return this.withNative(native => native.addCustomVideoTrack(this.clientId, name, source.hybrid));
+  }
+
+  updateCustomVideoTrack(name: string, source: CustomVideoSource): Promise<void> {
+    return this.withNative(native => native.updateCustomVideoTrack(this.clientId, name, source.hybrid));
+  }
+
+  removeCustomVideoTrack(name: string): Promise<void> {
+    return this.withNative(native => native.removeCustomVideoTrack(this.clientId, name));
+  }
+
+  addCustomAudioTrack(name: string, source: CustomAudioSource): Promise<void> {
+    return this.withNative(native => native.addCustomAudioTrack(this.clientId, name, source.hybrid));
+  }
+
+  updateCustomAudioTrack(name: string, source: CustomAudioSource): Promise<void> {
+    return this.withNative(native => native.updateCustomAudioTrack(this.clientId, name, source.hybrid));
+  }
+
+  removeCustomAudioTrack(name: string): Promise<void> {
+    return this.withNative(native => native.removeCustomAudioTrack(this.clientId, name));
+  }
+
   setCameraTorch(enabled: boolean): Promise<void> {
     return this.mutate('setCameraTorch', {enabled});
   }
@@ -462,6 +487,17 @@ export class CallClient {
     }
     this.absorbSnapshot(wire.data);
     this.notify();
+  }
+
+  private async withNative(run: (native: ReturnType<typeof getNativeDailyCallClientModule>) => Promise<void>): Promise<void> {
+    if (this.destroyed) {
+      throw new DailyCallError('released', 'CallClient has been released');
+    }
+    try {
+      await run(getNativeDailyCallClientModule());
+    } catch (caught) {
+      throw toDailyCallError(caught);
+    }
   }
 
   private async mutate(action: string, payload: unknown): Promise<void> {

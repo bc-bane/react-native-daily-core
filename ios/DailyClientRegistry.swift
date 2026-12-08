@@ -257,7 +257,96 @@ public class DailyClientRegistry: NSObject {
     if source == "screenVideo" {
       return participant?.media?.screenVideo.track
     }
+    if source != "camera" {
+      return participant?.media?.customVideo[source]?.track
+    }
     return participant?.media?.camera.track
+  }
+
+  func addCustomVideoTrack(_ clientId: Int, name: String, source: HybridDailyCustomVideoSource, completion: @escaping (String?) -> Void) {
+    customVideo(clientId, name: name, source: source, update: false, completion: completion)
+  }
+
+  func updateCustomVideoTrack(_ clientId: Int, name: String, source: HybridDailyCustomVideoSource, completion: @escaping (String?) -> Void) {
+    customVideo(clientId, name: name, source: source, update: true, completion: completion)
+  }
+
+  func removeCustomVideoTrack(_ clientId: Int, name: String, completion: @escaping (String?) -> Void) {
+    onMain {
+      guard let client = self.boxes[clientId]?.client else {
+        completion(wireError(code: "unknownClient", message: "Unknown CallClient \(clientId)"))
+        return
+      }
+      client.removeCustomVideoTrack(name: name) { result in
+        switch result {
+        case .success: completion(nil)
+        case .failure(let error): completion(wireError(code: "daily", message: describe(error)))
+        }
+      }
+    }
+  }
+
+  func addCustomAudioTrack(_ clientId: Int, name: String, source: HybridDailyCustomAudioSource, completion: @escaping (String?) -> Void) {
+    customAudio(clientId, name: name, source: source, update: false, completion: completion)
+  }
+
+  func updateCustomAudioTrack(_ clientId: Int, name: String, source: HybridDailyCustomAudioSource, completion: @escaping (String?) -> Void) {
+    customAudio(clientId, name: name, source: source, update: true, completion: completion)
+  }
+
+  func removeCustomAudioTrack(_ clientId: Int, name: String, completion: @escaping (String?) -> Void) {
+    onMain {
+      guard let client = self.boxes[clientId]?.client else {
+        completion(wireError(code: "unknownClient", message: "Unknown CallClient \(clientId)"))
+        return
+      }
+      client.removeCustomAudioTrack(name: name) { result in
+        switch result {
+        case .success: completion(nil)
+        case .failure(let error): completion(wireError(code: "daily", message: describe(error)))
+        }
+      }
+    }
+  }
+
+  private func customVideo(_ clientId: Int, name: String, source: HybridDailyCustomVideoSource, update: Bool, completion: @escaping (String?) -> Void) {
+    onMain {
+      guard let client = self.boxes[clientId]?.client else {
+        completion(wireError(code: "unknownClient", message: "Unknown CallClient \(clientId)"))
+        return
+      }
+      let finish: (Result<InputSettings, CallClientError>) -> Void = { result in
+        switch result {
+        case .success: completion(nil)
+        case .failure(let error): completion(wireError(code: "daily", message: describe(error)))
+        }
+      }
+      if update {
+        client.updateCustomVideoTrack(name: name, source: source, completion: finish)
+      } else {
+        client.addCustomVideoTrack(name: name, source: source, completion: finish)
+      }
+    }
+  }
+
+  private func customAudio(_ clientId: Int, name: String, source: HybridDailyCustomAudioSource, update: Bool, completion: @escaping (String?) -> Void) {
+    onMain {
+      guard let client = self.boxes[clientId]?.client else {
+        completion(wireError(code: "unknownClient", message: "Unknown CallClient \(clientId)"))
+        return
+      }
+      let finish: (Result<InputSettings, CallClientError>) -> Void = { result in
+        switch result {
+        case .success: completion(nil)
+        case .failure(let error): completion(wireError(code: "daily", message: describe(error)))
+        }
+      }
+      if update {
+        client.updateCustomAudioTrack(name: name, source: source, completion: finish)
+      } else {
+        client.addCustomAudioTrack(name: name, source: source, completion: finish)
+      }
+    }
   }
 
   func track(host: DailyVideoHost) {
@@ -1263,6 +1352,8 @@ private func participantJson(_ participant: Participant) -> [String: Any] {
       "microphone": trackJson(media.microphone),
       "screenVideo": trackJson(media.screenVideo),
       "screenAudio": trackJson(media.screenAudio),
+      "customVideo": media.customVideo.mapValues { trackJson($0) },
+      "customAudio": media.customAudio.mapValues { trackJson($0) },
     ]
   } else {
     body["media"] = NSNull()
@@ -1301,6 +1392,8 @@ private func inputsJson(_ inputs: InputSettings) -> [String: Any] {
     "camera": ["isEnabled": inputs.camera.isEnabled],
     "microphone": ["isEnabled": inputs.microphone.isEnabled],
     "screenVideo": ["isEnabled": inputs.screenVideo.isEnabled],
+    "customVideo": inputs.customVideo.mapValues { ["isEnabled": $0.isEnabled] },
+    "customAudio": inputs.customAudio.mapValues { ["isEnabled": $0.isEnabled] },
   ]
 }
 
@@ -1315,6 +1408,13 @@ private func publishingJson(_ publishing: PublishingSettings) -> [String: Any] {
       "isPublishing": publishing.screenVideo.isPublishing,
       "sendSettings": videoSendJson(publishing.screenVideo.sendSettings),
     ],
+    "customVideo": publishing.customVideo.mapValues { settings in
+      [
+        "isPublishing": settings.isPublishing,
+        "sendSettings": videoSendJson(settings.sendSettings),
+      ]
+    },
+    "customAudio": publishing.customAudio.mapValues { ["isPublishing": $0.isPublishing] },
   ]
 }
 
@@ -1365,7 +1465,40 @@ private func publishingUpdate(_ payload: [String: Any]) -> Result<PublishingSett
     case .failure(let message): return .failure(message)
     }
   }
+  if let customVideo = payload["customVideo"] as? [String: Any] {
+    for (name, value) in customVideo {
+      guard let track = value as? [String: Any] else { continue }
+      switch customVideoPublishingUpdate(track) {
+      case .success(let update): publishing.customVideo[name] = update
+      case .failure(let message): return .failure(message)
+      }
+    }
+  }
+  if let customAudio = payload["customAudio"] as? [String: Any] {
+    for (name, value) in customAudio {
+      guard let track = value as? [String: Any] else { continue }
+      var update = CustomAudioPublishingSettingsUpdate()
+      if let enabled = track["isPublishing"] as? Bool {
+        update.isPublishing = .set(enabled)
+      }
+      publishing.customAudio[name] = update
+    }
+  }
   return .success(publishing)
+}
+
+private func customVideoPublishingUpdate(_ payload: [String: Any]) -> Result<CustomVideoPublishingSettingsUpdate, String> {
+  var update = CustomVideoPublishingSettingsUpdate()
+  if let publishing = payload["isPublishing"] as? Bool {
+    update.isPublishing = .set(publishing)
+  }
+  if let send = payload["sendSettings"] as? [String: Any] {
+    switch videoSendUpdate(send) {
+    case .success(let settings): update.sendSettings = .set(settings)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  return .success(update)
 }
 
 private func videoPublishingUpdate(_ payload: [String: Any]) -> Result<CameraPublishingSettingsUpdate, String> {

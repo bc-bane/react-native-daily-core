@@ -9,6 +9,9 @@ import android.os.Looper
 import co.daily.CallClient
 import co.daily.CallClientListener
 import co.daily.model.AvailableDevices
+import co.daily.model.customtrack.CustomAudioSource
+import co.daily.model.customtrack.CustomTrackName
+import co.daily.model.customtrack.CustomVideoSource
 import co.daily.model.CallConfiguration
 import co.daily.model.CallState
 import co.daily.model.RecordingMode
@@ -35,6 +38,8 @@ import co.daily.model.transcription.TranscriptionMessageData
 import co.daily.model.transcription.TranscriptionStatus
 import co.daily.settings.BitRate
 import co.daily.settings.CameraInputSettingsUpdate
+import co.daily.settings.CustomAudioTrackPublishingSettingsUpdate
+import co.daily.settings.CustomVideoTrackPublishingSettingsUpdate
 import co.daily.settings.CameraPublishingSettingsUpdate
 import co.daily.settings.ClientSettingsUpdate
 import co.daily.settings.CodecNameUpdate
@@ -298,7 +303,85 @@ internal object DailyClientRegistry {
     val client = client(clientId) ?: return null
     val participant = client.participants().all.values.firstOrNull { it.id.uuid.toString() == participantId }
     val media = participant?.media ?: return null
-    return if (source == "screenVideo") media.screenVideo.track else media.camera.track
+    return when (source) {
+      "screenVideo" -> media.screenVideo.track
+      "camera" -> media.camera.track
+      else -> media.customVideo[CustomTrackName(source)]?.track
+    }
+  }
+
+  fun addCustomVideoTrack(clientId: Int, name: String, source: CustomVideoSource, callback: (String?, String?) -> Unit) {
+    customVideo(clientId, name, source, update = false, callback)
+  }
+
+  fun updateCustomVideoTrack(clientId: Int, name: String, source: CustomVideoSource, callback: (String?, String?) -> Unit) {
+    customVideo(clientId, name, source, update = true, callback)
+  }
+
+  fun removeCustomVideoTrack(clientId: Int, name: String, callback: (String?, String?) -> Unit) {
+    val once = OnceCallback(callback)
+    main.post {
+      val client = clients[clientId]?.client
+      if (client == null) {
+        once.call(null, wireError("unknownClient", "Unknown CallClient $clientId"))
+      } else {
+        client.removeCustomVideoTrack(CustomTrackName(name)) { once.call(null, it.error?.msg) }
+      }
+    }
+  }
+
+  fun addCustomAudioTrack(clientId: Int, name: String, source: CustomAudioSource, callback: (String?, String?) -> Unit) {
+    customAudio(clientId, name, source, update = false, callback)
+  }
+
+  fun updateCustomAudioTrack(clientId: Int, name: String, source: CustomAudioSource, callback: (String?, String?) -> Unit) {
+    customAudio(clientId, name, source, update = true, callback)
+  }
+
+  fun removeCustomAudioTrack(clientId: Int, name: String, callback: (String?, String?) -> Unit) {
+    val once = OnceCallback(callback)
+    main.post {
+      val client = clients[clientId]?.client
+      if (client == null) {
+        once.call(null, wireError("unknownClient", "Unknown CallClient $clientId"))
+      } else {
+        client.removeCustomAudioTrack(CustomTrackName(name)) { once.call(null, it.error?.msg) }
+      }
+    }
+  }
+
+  private fun customVideo(clientId: Int, name: String, source: CustomVideoSource, update: Boolean, callback: (String?, String?) -> Unit) {
+    val once = OnceCallback(callback)
+    main.post {
+      val client = clients[clientId]?.client
+      if (client == null) {
+        once.call(null, wireError("unknownClient", "Unknown CallClient $clientId"))
+        return@post
+      }
+      val trackName = CustomTrackName(name)
+      if (update) {
+        client.updateCustomVideoTrack(trackName, source) { once.call(null, it.error?.msg) }
+      } else {
+        client.addCustomVideoTrack(trackName, source) { once.call(null, it.error?.msg) }
+      }
+    }
+  }
+
+  private fun customAudio(clientId: Int, name: String, source: CustomAudioSource, update: Boolean, callback: (String?, String?) -> Unit) {
+    val once = OnceCallback(callback)
+    main.post {
+      val client = clients[clientId]?.client
+      if (client == null) {
+        once.call(null, wireError("unknownClient", "Unknown CallClient $clientId"))
+        return@post
+      }
+      val trackName = CustomTrackName(name)
+      if (update) {
+        client.updateCustomAudioTrack(trackName, source) { once.call(null, it.error?.msg) }
+      } else {
+        client.addCustomAudioTrack(trackName, source) { once.call(null, it.error?.msg) }
+      }
+    }
   }
 
   fun perform(clientId: Int, action: String, payload: JSONObject, callback: (String?, String?) -> Unit) {
@@ -487,6 +570,12 @@ private class ClientBox(
       ?.let {
         MicrophonePublishingSettingsUpdate(isPublishing = StateBoolean.from(it.getBoolean("isPublishing")))
       }
+    val customVideo = payload.optJSONObject("customVideo")?.let { customVideoPublishingUpdate(it) }
+    if (customVideo?.error != null) {
+      callback(null, customVideo.error)
+      return
+    }
+    val customAudio = payload.optJSONObject("customAudio")?.let { customAudioPublishingUpdate(it) }
     client.updatePublishing(
       PublishingSettingsUpdate(
         camera = camera?.value,
@@ -494,6 +583,8 @@ private class ClientBox(
         screenVideo = screen?.value?.let {
           ScreenVideoPublishingSettingsUpdate(isPublishing = it.isPublishing, sendSettings = it.sendSettings)
         },
+        customVideo = customVideo?.value,
+        customAudio = customAudio,
       ),
     ) { finish(it.error?.msg, callback) { snapshot() } }
   }
@@ -1017,6 +1108,8 @@ private fun participantJson(participant: Participant): JSONObject {
       .put("microphone", trackJson(it.microphone.state.name, it.microphone.subscribed.name))
       .put("screenVideo", trackJson(it.screenVideo.state.name, it.screenVideo.subscribed.name))
       .put("screenAudio", trackJson(it.screenAudio.state.name, it.screenAudio.subscribed.name))
+      .put("customVideo", namedTracks(it.customVideo) { info -> trackJson(info.state.name, info.subscribed.name) })
+      .put("customAudio", namedTracks(it.customAudio) { info -> trackJson(info.state.name, info.subscribed.name) })
   }
   return JSONObject()
     .put("id", normalizeParticipantId(participant.id.uuid.toString()))
@@ -1034,6 +1127,8 @@ private fun inputsJson(inputs: InputSettings) = JSONObject()
   .put("camera", JSONObject().put("isEnabled", inputs.camera.isEnabled))
   .put("microphone", JSONObject().put("isEnabled", inputs.microphone.isEnabled))
   .put("screenVideo", JSONObject().put("isEnabled", inputs.screenVideo.isEnabled))
+  .put("customVideo", namedTracks(inputs.customVideo) { JSONObject().put("isEnabled", it.isEnabled) })
+  .put("customAudio", namedTracks(inputs.customAudio) { JSONObject().put("isEnabled", it.isEnabled) })
 
 private fun publishingJson(publishing: PublishingSettings) = JSONObject()
   .put("camera", JSONObject()
@@ -1043,6 +1138,14 @@ private fun publishingJson(publishing: PublishingSettings) = JSONObject()
   .put("screenVideo", JSONObject()
     .put("isPublishing", publishing.screenVideo.isPublishing)
     .put("sendSettings", videoSendJson(publishing.screenVideo.sendSettings)))
+  .put("customVideo", namedTracks(publishing.customVideo) {
+    JSONObject()
+      .put("isPublishing", it.isPublishing)
+      .put("sendSettings", videoSendJson(it.sendSettings))
+  })
+  .put("customAudio", namedTracks(publishing.customAudio) {
+    JSONObject().put("isPublishing", it.isPublishing)
+  })
 
 private fun videoSendJson(settings: VideoSendSettings) = JSONObject()
   .put("allowAdaptiveLayers", settings.allowAdaptiveLayers)
@@ -1086,6 +1189,49 @@ private fun videoPublishingUpdate(json: JSONObject): BuiltVideoPublishing {
     CameraPublishingSettingsUpdate(isPublishing = isPublishing, sendSettings = send?.value),
     null,
   )
+}
+
+private class BuiltCustomVideo(
+  val value: Map<CustomTrackName, CustomVideoTrackPublishingSettingsUpdate>?,
+  val error: String?,
+)
+
+private fun customVideoPublishingUpdate(json: JSONObject): BuiltCustomVideo {
+  val tracks = HashMap<CustomTrackName, CustomVideoTrackPublishingSettingsUpdate>()
+  val names = json.keys()
+  while (names.hasNext()) {
+    val name = names.next()
+    val track = json.optJSONObject(name) ?: continue
+    val built = videoPublishingUpdate(track)
+    if (built.error != null) return BuiltCustomVideo(null, built.error)
+    tracks[CustomTrackName(name)] = CustomVideoTrackPublishingSettingsUpdate(
+      isPublishing = built.value?.isPublishing,
+      sendSettings = built.value?.sendSettings,
+    )
+  }
+  return BuiltCustomVideo(tracks, null)
+}
+
+private fun customAudioPublishingUpdate(json: JSONObject): Map<CustomTrackName, CustomAudioTrackPublishingSettingsUpdate> {
+  val tracks = HashMap<CustomTrackName, CustomAudioTrackPublishingSettingsUpdate>()
+  val names = json.keys()
+  while (names.hasNext()) {
+    val name = names.next()
+    val track = json.optJSONObject(name) ?: continue
+    val publishing = if (track.has("isPublishing") && !track.isNull("isPublishing")) {
+      StateBoolean.from<StateBoolean>(track.getBoolean("isPublishing"))
+    } else {
+      null
+    }
+    tracks[CustomTrackName(name)] = CustomAudioTrackPublishingSettingsUpdate(isPublishing = publishing)
+  }
+  return tracks
+}
+
+private fun <T> namedTracks(tracks: Map<CustomTrackName, T>, value: (T) -> JSONObject): JSONObject {
+  val json = JSONObject()
+  tracks.forEach { (name, item) -> json.put(name.name, value(item)) }
+  return json
 }
 
 private class BuiltVideoSend(

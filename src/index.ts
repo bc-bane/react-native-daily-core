@@ -1,4 +1,6 @@
 export {CallClient} from './CallClient';
+export {CustomAudioSource, CustomVideoSource} from './customSource';
+export type {CustomAudioFrame, CustomVideoFrame, CustomVideoRotation} from './customSource';
 export {DailyCallError} from './errors';
 export {displayIncomingCall} from './incomingCall';
 export {useCallState, useParticipants, useRemoteParticipants, useInputs, usePublishing, useActiveSpeaker, useAvailableDevices, useNetworkStats, useSubscriptions} from './hooks';

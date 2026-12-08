@@ -15,7 +15,8 @@ export type MediaStateName =
 
 export type TrackSubscriptionState = 'subscribed' | 'staged' | 'unsubscribed';
 
-export type VideoSource = 'camera' | 'screenVideo';
+/** `camera`, `screenVideo`, or the name passed to `addCustomVideoTrack`. */
+export type VideoSource = 'camera' | 'screenVideo' | (string & {});
 
 export interface ParticipantMediaInfo {
   state: MediaStateName;
@@ -34,6 +35,8 @@ export interface ParticipantMedia {
   microphone: ParticipantMediaInfo;
   screenVideo: ParticipantMediaInfo;
   screenAudio: ParticipantMediaInfo;
+  customVideo?: Record<string, ParticipantMediaInfo>;
+  customAudio?: Record<string, ParticipantMediaInfo>;
 }
 
 export interface Participant {
@@ -60,6 +63,8 @@ export interface InputSettings {
   camera: MediaEnabledState;
   microphone: MediaEnabledState;
   screenVideo: MediaEnabledState;
+  customVideo?: Record<string, MediaEnabledState>;
+  customAudio?: Record<string, MediaEnabledState>;
 }
 
 export type VideoCodec = 'vp8' | 'vp9' | 'h264' | 'h265';
@@ -93,6 +98,8 @@ export interface PublishingSettings {
   camera: VideoPublishingState;
   microphone: MicrophonePublishingState;
   screenVideo: VideoPublishingState;
+  customVideo?: Record<string, VideoPublishingState>;
+  customAudio?: Record<string, MicrophonePublishingState>;
 }
 
 export interface VideoPublishingUpdate {
@@ -104,6 +111,8 @@ export interface PublishingSettingsUpdate {
   camera?: VideoPublishingUpdate;
   microphone?: {isPublishing?: boolean};
   screenVideo?: VideoPublishingUpdate;
+  customVideo?: Record<string, VideoPublishingUpdate>;
+  customAudio?: Record<string, {isPublishing?: boolean}>;
 }
 
 export interface ConnectionSettings {

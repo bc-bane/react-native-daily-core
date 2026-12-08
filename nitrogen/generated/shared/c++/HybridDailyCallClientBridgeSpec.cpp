@@ -20,6 +20,12 @@ namespace margelo::nitro::daily {
       prototype.registerHybridMethod("setEventListener", &HybridDailyCallClientBridgeSpec::setEventListener);
       prototype.registerHybridMethod("setAudioLevelListener", &HybridDailyCallClientBridgeSpec::setAudioLevelListener);
       prototype.registerHybridMethod("setRemoteAudioLevelsListener", &HybridDailyCallClientBridgeSpec::setRemoteAudioLevelsListener);
+      prototype.registerHybridMethod("addCustomVideoTrack", &HybridDailyCallClientBridgeSpec::addCustomVideoTrack);
+      prototype.registerHybridMethod("updateCustomVideoTrack", &HybridDailyCallClientBridgeSpec::updateCustomVideoTrack);
+      prototype.registerHybridMethod("removeCustomVideoTrack", &HybridDailyCallClientBridgeSpec::removeCustomVideoTrack);
+      prototype.registerHybridMethod("addCustomAudioTrack", &HybridDailyCallClientBridgeSpec::addCustomAudioTrack);
+      prototype.registerHybridMethod("updateCustomAudioTrack", &HybridDailyCallClientBridgeSpec::updateCustomAudioTrack);
+      prototype.registerHybridMethod("removeCustomAudioTrack", &HybridDailyCallClientBridgeSpec::removeCustomAudioTrack);
     });
   }
 

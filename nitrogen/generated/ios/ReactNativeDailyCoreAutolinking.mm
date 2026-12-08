@@ -12,6 +12,8 @@
 
 #include "HybridDailyCallClientBridgeSpecSwift.hpp"
 #include "HybridDailyVideoViewSpecSwift.hpp"
+#include "HybridDailyCustomVideoSourceSpecSwift.hpp"
+#include "HybridDailyCustomAudioSourceSpecSwift.hpp"
 
 @interface ReactNativeDailyCoreAutolinking : NSObject
 @end
@@ -33,6 +35,20 @@
     "DailyVideoView",
     []() -> std::shared_ptr<HybridObject> {
       std::shared_ptr<HybridDailyVideoViewSpec> hybridObject = ReactNativeDailyCore::ReactNativeDailyCoreAutolinking::createDailyVideoView();
+      return hybridObject;
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "DailyCustomVideoSource",
+    []() -> std::shared_ptr<HybridObject> {
+      std::shared_ptr<HybridDailyCustomVideoSourceSpec> hybridObject = ReactNativeDailyCore::ReactNativeDailyCoreAutolinking::createDailyCustomVideoSource();
+      return hybridObject;
+    }
+  );
+  HybridObjectRegistry::registerHybridObjectConstructor(
+    "DailyCustomAudioSource",
+    []() -> std::shared_ptr<HybridObject> {
+      std::shared_ptr<HybridDailyCustomAudioSourceSpec> hybridObject = ReactNativeDailyCore::ReactNativeDailyCoreAutolinking::createDailyCustomAudioSource();
       return hybridObject;
     }
   );

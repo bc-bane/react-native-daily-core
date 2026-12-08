@@ -99,6 +99,74 @@ public class HybridDailyCallClientBridge: HybridDailyCallClientBridgeSpec_base, 
     }
   }
 
+  public func addCustomVideoTrack(clientId: Double, name: String, source: any HybridDailyCustomVideoSourceSpec) throws -> Promise<Void> {
+    guard let video = source as? HybridDailyCustomVideoSource else {
+      return rejectedTrack("Unknown video source")
+    }
+    return customTrack { done in
+      DailyClientRegistry.shared.addCustomVideoTrack(Int(clientId), name: name, source: video, completion: done)
+    }
+  }
+
+  public func updateCustomVideoTrack(clientId: Double, name: String, source: any HybridDailyCustomVideoSourceSpec) throws -> Promise<Void> {
+    guard let video = source as? HybridDailyCustomVideoSource else {
+      return rejectedTrack("Unknown video source")
+    }
+    return customTrack { done in
+      DailyClientRegistry.shared.updateCustomVideoTrack(Int(clientId), name: name, source: video, completion: done)
+    }
+  }
+
+  public func removeCustomVideoTrack(clientId: Double, name: String) throws -> Promise<Void> {
+    customTrack { done in
+      DailyClientRegistry.shared.removeCustomVideoTrack(Int(clientId), name: name, completion: done)
+    }
+  }
+
+  public func addCustomAudioTrack(clientId: Double, name: String, source: any HybridDailyCustomAudioSourceSpec) throws -> Promise<Void> {
+    guard let audio = source as? HybridDailyCustomAudioSource else {
+      return rejectedTrack("Unknown audio source")
+    }
+    return customTrack { done in
+      DailyClientRegistry.shared.addCustomAudioTrack(Int(clientId), name: name, source: audio, completion: done)
+    }
+  }
+
+  public func updateCustomAudioTrack(clientId: Double, name: String, source: any HybridDailyCustomAudioSourceSpec) throws -> Promise<Void> {
+    guard let audio = source as? HybridDailyCustomAudioSource else {
+      return rejectedTrack("Unknown audio source")
+    }
+    return customTrack { done in
+      DailyClientRegistry.shared.updateCustomAudioTrack(Int(clientId), name: name, source: audio, completion: done)
+    }
+  }
+
+  public func removeCustomAudioTrack(clientId: Double, name: String) throws -> Promise<Void> {
+    customTrack { done in
+      DailyClientRegistry.shared.removeCustomAudioTrack(Int(clientId), name: name, completion: done)
+    }
+  }
+
+  private func rejectedTrack(_ message: String) -> Promise<Void> {
+    Promise.async {
+      throw RuntimeError.error(withMessage: wireError(code: "invalidFrame", message: message))
+    }
+  }
+
+  private func customTrack(_ work: @escaping (@escaping (String?) -> Void) -> Void) -> Promise<Void> {
+    Promise.async {
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        work { error in
+          if let error {
+            continuation.resume(throwing: RuntimeError.error(withMessage: error))
+          } else {
+            continuation.resume()
+          }
+        }
+      }
+    }
+  }
+
   public func dispose() {
     let owner = listenerOwner
     let clear = {

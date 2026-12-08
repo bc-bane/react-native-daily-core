@@ -60,6 +60,12 @@ namespace margelo::nitro::daily {
     void setEventListener(const std::function<void(const DailyCallClientEvent& /* event */)>& listener) override;
     void setAudioLevelListener(const std::function<void(double /* clientId */, double /* audioLevel */, const std::string& /* participantId */)>& listener) override;
     void setRemoteAudioLevelsListener(const std::function<void(double /* clientId */, const std::string& /* levelsJson */)>& listener) override;
+    std::shared_ptr<Promise<void>> addCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) override;
+    std::shared_ptr<Promise<void>> updateCustomVideoTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& source) override;
+    std::shared_ptr<Promise<void>> removeCustomVideoTrack(double clientId, const std::string& name) override;
+    std::shared_ptr<Promise<void>> addCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) override;
+    std::shared_ptr<Promise<void>> updateCustomAudioTrack(double clientId, const std::string& name, const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& source) override;
+    std::shared_ptr<Promise<void>> removeCustomAudioTrack(double clientId, const std::string& name) override;
 
   private:
     jni::global_ref<JHybridDailyCallClientBridgeSpec::JavaPart> _javaPart;

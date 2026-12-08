@@ -12,18 +12,28 @@
 namespace margelo::nitro::daily { struct DailyCallClientEvent; }
 // Forward declaration of `HybridDailyCallClientBridgeSpec` to properly resolve imports.
 namespace margelo::nitro::daily { class HybridDailyCallClientBridgeSpec; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomAudioSourceSpec; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec` to properly resolve imports.
+namespace margelo::nitro::daily { class HybridDailyCustomVideoSourceSpec; }
 // Forward declaration of `HybridDailyVideoViewSpec` to properly resolve imports.
 namespace margelo::nitro::daily { class HybridDailyVideoViewSpec; }
 
 // Forward declarations of Swift defined types
 // Forward declaration of `HybridDailyCallClientBridgeSpec_cxx` to properly resolve imports.
 namespace ReactNativeDailyCore { class HybridDailyCallClientBridgeSpec_cxx; }
+// Forward declaration of `HybridDailyCustomAudioSourceSpec_cxx` to properly resolve imports.
+namespace ReactNativeDailyCore { class HybridDailyCustomAudioSourceSpec_cxx; }
+// Forward declaration of `HybridDailyCustomVideoSourceSpec_cxx` to properly resolve imports.
+namespace ReactNativeDailyCore { class HybridDailyCustomVideoSourceSpec_cxx; }
 // Forward declaration of `HybridDailyVideoViewSpec_cxx` to properly resolve imports.
 namespace ReactNativeDailyCore { class HybridDailyVideoViewSpec_cxx; }
 
 // Include C++ defined types
 #include "DailyCallClientEvent.hpp"
 #include "HybridDailyCallClientBridgeSpec.hpp"
+#include "HybridDailyCustomAudioSourceSpec.hpp"
+#include "HybridDailyCustomVideoSourceSpec.hpp"
 #include "HybridDailyVideoViewSpec.hpp"
 #include <NitroModules/Promise.hpp>
 #include <NitroModules/PromiseHolder.hpp>
@@ -196,6 +206,64 @@ namespace margelo::nitro::daily::bridge::swift {
     return Func_void_double_std__string_Wrapper(std::move(value));
   }
   
+  // pragma MARK: std::shared_ptr<Promise<void>>
+  /**
+   * Specialized version of `std::shared_ptr<Promise<void>>`.
+   */
+  using std__shared_ptr_Promise_void__ = std::shared_ptr<Promise<void>>;
+  inline std::shared_ptr<Promise<void>> create_std__shared_ptr_Promise_void__() noexcept {
+    return Promise<void>::create();
+  }
+  inline PromiseHolder<void> wrap_std__shared_ptr_Promise_void__(std::shared_ptr<Promise<void>> promise) noexcept {
+    return PromiseHolder<void>(std::move(promise));
+  }
+  
+  // pragma MARK: std::function<void()>
+  /**
+   * Specialized version of `std::function<void()>`.
+   */
+  using Func_void = std::function<void()>;
+  /**
+   * Wrapper class for a `std::function<void()>`, this can be used from Swift.
+   */
+  class Func_void_Wrapper final {
+  public:
+    explicit Func_void_Wrapper(std::function<void()>&& func): _function(std::make_unique<std::function<void()>>(std::move(func))) {}
+    inline void call() const noexcept {
+      _function->operator()();
+    }
+  private:
+    std::unique_ptr<std::function<void()>> _function;
+  } SWIFT_NONCOPYABLE;
+  Func_void create_Func_void(void* NON_NULL swiftClosureWrapper) noexcept;
+  inline Func_void_Wrapper wrap_Func_void(Func_void value) noexcept {
+    return Func_void_Wrapper(std::move(value));
+  }
+  
+  // pragma MARK: std::shared_ptr<HybridDailyCustomVideoSourceSpec>
+  /**
+   * Specialized version of `std::shared_ptr<HybridDailyCustomVideoSourceSpec>`.
+   */
+  using std__shared_ptr_HybridDailyCustomVideoSourceSpec_ = std::shared_ptr<HybridDailyCustomVideoSourceSpec>;
+  std::shared_ptr<HybridDailyCustomVideoSourceSpec> create_std__shared_ptr_HybridDailyCustomVideoSourceSpec_(void* NON_NULL swiftUnsafePointer) noexcept;
+  void* NON_NULL get_std__shared_ptr_HybridDailyCustomVideoSourceSpec_(std__shared_ptr_HybridDailyCustomVideoSourceSpec_ cppType);
+  
+  // pragma MARK: std::weak_ptr<HybridDailyCustomVideoSourceSpec>
+  using std__weak_ptr_HybridDailyCustomVideoSourceSpec_ = std::weak_ptr<HybridDailyCustomVideoSourceSpec>;
+  inline std__weak_ptr_HybridDailyCustomVideoSourceSpec_ weakify_std__shared_ptr_HybridDailyCustomVideoSourceSpec_(const std::shared_ptr<HybridDailyCustomVideoSourceSpec>& strong) noexcept { return strong; }
+  
+  // pragma MARK: std::shared_ptr<HybridDailyCustomAudioSourceSpec>
+  /**
+   * Specialized version of `std::shared_ptr<HybridDailyCustomAudioSourceSpec>`.
+   */
+  using std__shared_ptr_HybridDailyCustomAudioSourceSpec_ = std::shared_ptr<HybridDailyCustomAudioSourceSpec>;
+  std::shared_ptr<HybridDailyCustomAudioSourceSpec> create_std__shared_ptr_HybridDailyCustomAudioSourceSpec_(void* NON_NULL swiftUnsafePointer) noexcept;
+  void* NON_NULL get_std__shared_ptr_HybridDailyCustomAudioSourceSpec_(std__shared_ptr_HybridDailyCustomAudioSourceSpec_ cppType);
+  
+  // pragma MARK: std::weak_ptr<HybridDailyCustomAudioSourceSpec>
+  using std__weak_ptr_HybridDailyCustomAudioSourceSpec_ = std::weak_ptr<HybridDailyCustomAudioSourceSpec>;
+  inline std__weak_ptr_HybridDailyCustomAudioSourceSpec_ weakify_std__shared_ptr_HybridDailyCustomAudioSourceSpec_(const std::shared_ptr<HybridDailyCustomAudioSourceSpec>& strong) noexcept { return strong; }
+  
   // pragma MARK: std::shared_ptr<HybridDailyCallClientBridgeSpec>
   /**
    * Specialized version of `std::shared_ptr<HybridDailyCallClientBridgeSpec>`.
@@ -233,6 +301,15 @@ namespace margelo::nitro::daily::bridge::swift {
   }
   inline Result_std__shared_ptr_Promise_std__string___ create_Result_std__shared_ptr_Promise_std__string___(const std::exception_ptr& error) noexcept {
     return Result<std::shared_ptr<Promise<std::string>>>::withError(error);
+  }
+  
+  // pragma MARK: Result<std::shared_ptr<Promise<void>>>
+  using Result_std__shared_ptr_Promise_void___ = Result<std::shared_ptr<Promise<void>>>;
+  inline Result_std__shared_ptr_Promise_void___ create_Result_std__shared_ptr_Promise_void___(const std::shared_ptr<Promise<void>>& value) noexcept {
+    return Result<std::shared_ptr<Promise<void>>>::withValue(value);
+  }
+  inline Result_std__shared_ptr_Promise_void___ create_Result_std__shared_ptr_Promise_void___(const std::exception_ptr& error) noexcept {
+    return Result<std::shared_ptr<Promise<void>>>::withError(error);
   }
   
   // pragma MARK: std::optional<bool>
