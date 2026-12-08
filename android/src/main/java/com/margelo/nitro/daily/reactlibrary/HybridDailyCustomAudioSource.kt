@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 
 @DoNotStrip
 class HybridDailyCustomAudioSource : HybridDailyCustomAudioSourceSpec() {
-  val frames = PcmAudioSource()
+  private val frames = PcmAudioSource()
 
   fun source(): CustomAudioSource = frames
 

@@ -197,14 +197,19 @@ public class HybridDailyCallClientBridge: HybridDailyCallClientBridgeSpec_base, 
     }
   }
 
-  private func customTrack(_ work: @escaping (@escaping (String?) -> Void) -> Void) -> Promise<Void> {
+  private func customTrack(_ work: @escaping @MainActor (@escaping (String?) -> Void) -> Void) -> Promise<Void> {
     Promise.async {
       try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-        work { error in
+        let once = OnceResume { _, error in
           if let error {
             continuation.resume(throwing: RuntimeError.error(withMessage: error))
           } else {
             continuation.resume()
+          }
+        }
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            work { once.call(nil, $0) }
           }
         }
       }

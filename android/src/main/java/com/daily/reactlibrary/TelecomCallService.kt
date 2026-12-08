@@ -17,6 +17,10 @@ class TelecomCallService : Service() {
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_ANSWER) {
+      SystemCallCenter.answer()
+      return START_NOT_STICKY
+    }
     if (intent?.action == ACTION_END) {
       if (SystemCallCenter.pendingIncoming && !SystemCallCenter.wasAnswered()) {
         SystemCallCenter.decline()
@@ -60,8 +64,14 @@ class TelecomCallService : Service() {
       Intent(this, TelecomCallService::class.java).setAction(ACTION_END),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
+    val answer = PendingIntent.getService(
+      this,
+      3,
+      Intent(this, TelecomCallService::class.java).setAction(ACTION_ANSWER),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
     val style = if (SystemCallCenter.pendingIncoming) {
-      NotificationCompat.CallStyle.forIncomingCall(person, end)
+      NotificationCompat.CallStyle.forIncomingCall(person, end, answer)
     } else {
       NotificationCompat.CallStyle.forOngoingCall(person, end)
     }
@@ -85,6 +95,7 @@ class TelecomCallService : Service() {
     private const val CHANNEL_ID = "daily-system-call"
     private const val NOTIFICATION_ID = 42
     const val ACTION_END = "com.daily.reactlibrary.END_SYSTEM_CALL"
+    const val ACTION_ANSWER = "com.daily.reactlibrary.ANSWER_SYSTEM_CALL"
 
     fun stop(context: Context) {
       context.stopService(Intent(context, TelecomCallService::class.java))

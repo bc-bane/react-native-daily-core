@@ -2,6 +2,10 @@ import Daily
 import ReplayKit
 import UIKit
 
+// Publishing updates fail with JSON strings. Swift.Result requires Error,
+// and Daily.Error hides the Swift protocol in this file.
+extension String: @retroactive Swift.Error {}
+
 private typealias Completion = (String?, String?) -> Void
 
 class DailyVideoHost: UIView {
@@ -902,7 +906,9 @@ private final class CallBox: NSObject, CallClientDelegate {
     case .success(let media):
       var updates = SubscriptionSettingsUpdatesByID()
       updates[id] = .set(SubscriptionSettingsUpdate(media: .set(media)))
-      client.updateSubscriptions(forParticipants: .set(updates)) { result in self.finish(result, completion) }
+      client.updateSubscriptions(forParticipants: .set(updates)) { result in
+        self.finish(result.map { _ in () }, completion)
+      }
     }
   }
 
@@ -915,12 +921,16 @@ private final class CallBox: NSObject, CallClientDelegate {
     case (.success(let people), .success(let named)):
       if people != nil && named != nil {
         client.updateSubscriptions(forParticipants: .set(people!), participantsWithProfiles: .set(named!)) { result in
-          self.finish(result, completion)
+          self.finish(result.map { _ in () }, completion)
         }
       } else if let people {
-        client.updateSubscriptions(forParticipants: .set(people)) { result in self.finish(result, completion) }
+        client.updateSubscriptions(forParticipants: .set(people)) { result in
+          self.finish(result.map { _ in () }, completion)
+        }
       } else if let named {
-        client.updateSubscriptions(forParticipantsWithProfiles: .set(named)) { result in self.finish(result, completion) }
+        client.updateSubscriptions(forParticipantsWithProfiles: .set(named)) { result in
+          self.finish(result.map { _ in () }, completion)
+        }
       } else {
         completion(self.snapshot(), nil)
       }
@@ -932,7 +942,9 @@ private final class CallBox: NSObject, CallClientDelegate {
     case .failure(let message):
       completion(nil, message)
     case .success(let updates):
-      client.updateSubscriptionProfiles(.set(updates)) { result in self.finish(result, completion) }
+      client.updateSubscriptionProfiles(.set(updates)) { result in
+        self.finish(result.map { _ in () }, completion)
+      }
     }
   }
 
@@ -1667,7 +1679,7 @@ private func inputsJson(_ inputs: InputSettings) -> [String: Any] {
     ],
     "microphone": [
       "isEnabled": inputs.microphone.isEnabled,
-      "settings": ["deviceId": inputs.microphone.settings.deviceID ?? NSNull()],
+      "settings": ["deviceId": (inputs.microphone.settings.deviceID as Any?) ?? NSNull()],
     ],
     "screenVideo": ["isEnabled": inputs.screenVideo.isEnabled],
     "customVideo": inputs.customVideo.mapValues { ["isEnabled": $0.isEnabled] },

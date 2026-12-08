@@ -97,6 +97,25 @@ object SystemCallCenter {
     disconnect(DisconnectCause.REJECTED)
   }
 
+  fun answer() {
+    if (answered) {
+      return
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl()) {
+      PlatformTelecomSession.answer(pendingVideo)
+      return
+    }
+    val current = control ?: return
+    val callType = if (pendingVideo) {
+      CallAttributesCompat.CALL_TYPE_VIDEO_CALL
+    } else {
+      CallAttributesCompat.CALL_TYPE_AUDIO_CALL
+    }
+    scope.launch {
+      current.answer(callType)
+    }
+  }
+
   fun wasAnswered(): Boolean = answered
 
   fun requestLocalEnd() {
@@ -341,14 +360,16 @@ object SystemCallCenter {
               disconnect(DisconnectCause.ERROR)
             }
           } else {
-            when (setActive()) {
-              is androidx.core.telecom.CallControlResult.Success -> {
-                active = true
-                val waiting = ready
-                ready = null
-                waiting?.invoke(true, null)
+            launch {
+              when (setActive()) {
+                is androidx.core.telecom.CallControlResult.Success -> {
+                  active = true
+                  val waiting = ready
+                  ready = null
+                  waiting?.invoke(true, null)
+                }
+                else -> fail(wireError("systemCallEnded", "System call could not become active"))
               }
-              else -> fail(wireError("systemCallEnded", "System call could not become active"))
             }
           }
         }

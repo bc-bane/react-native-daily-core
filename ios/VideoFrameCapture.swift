@@ -46,7 +46,7 @@ final class OneShotI420Consumer: VideoFrameConsumer {
   }
 }
 
-struct FrameReadError: Error {
+struct FrameReadError: Swift.Error {
   let message: String
 }
 

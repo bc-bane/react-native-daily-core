@@ -97,6 +97,17 @@ internal object PlatformTelecomSession {
     )
   }
 
+  fun answer(video: Boolean) {
+    val current = control ?: return
+    val exec = executor ?: return
+    val callType = if (video) CallAttributes.VIDEO_CALL else CallAttributes.AUDIO_CALL
+    current.answer(callType, exec, object : OutcomeReceiver<Void, CallException> {
+      override fun onResult(result: Void?) {}
+
+      override fun onError(error: CallException) {}
+    })
+  }
+
   fun activate(executor: Executor, done: (String?) -> Unit) {
     val current = control ?: run {
       done("System call could not become active")
