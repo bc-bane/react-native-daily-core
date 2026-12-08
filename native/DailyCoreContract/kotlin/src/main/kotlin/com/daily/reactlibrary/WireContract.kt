@@ -2,6 +2,10 @@ package com.daily.reactlibrary
 
 import org.json.JSONObject
 
+const val FOREGROUND_SERVICE_TYPE_PHONE_CALL = 4
+const val FOREGROUND_SERVICE_TYPE_CAMERA = 64
+const val FOREGROUND_SERVICE_TYPE_MICROPHONE = 128
+
 fun normalizeParticipantId(raw: String): String = raw.lowercase()
 
 fun normalizeLeaveReason(raw: String): String {
@@ -44,16 +48,14 @@ fun screenShareErrorCode(outcome: String): String? {
 fun meetingForegroundTypeMask(camera: Boolean, microphone: Boolean): Int {
   var mask = 0
   if (camera) {
-    mask = mask or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+    mask = mask or FOREGROUND_SERVICE_TYPE_CAMERA
   }
   if (microphone) {
-    mask = mask or android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+    mask = mask or FOREGROUND_SERVICE_TYPE_MICROPHONE
   }
   return mask
 }
 
 fun systemCallForegroundTypeMask(camera: Boolean, microphone: Boolean): Int {
-  var mask = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL
-  mask = mask or meetingForegroundTypeMask(camera, microphone)
-  return mask
+  return FOREGROUND_SERVICE_TYPE_PHONE_CALL or meetingForegroundTypeMask(camera, microphone)
 }

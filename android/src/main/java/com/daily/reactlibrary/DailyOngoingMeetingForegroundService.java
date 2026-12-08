@@ -48,6 +48,7 @@ public class DailyOngoingMeetingForegroundService extends Service {
             // IllegalStateException covers ForegroundServiceStartNotAllowedException (Android 12+),
             // thrown when the app is in the background.
             Log.e(TAG, "Failed to start foreground service", e);
+            DailyClientRegistry.INSTANCE.onBackgroundServiceFailed(e.getMessage());
         }
     }
 

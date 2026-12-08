@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 
 object SystemCallCenter {
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -33,9 +34,10 @@ object SystemCallCenter {
   private var pendingValid = true
   private var answered = false
   private var callLaunched = false
-  private var pausedCamera = false
-  private var pausedMicrophone = false
-  private var paused = false
+  private var platformAttempted = false
+  private val failureReported = AtomicBoolean(false)
+  private var desiredMicEnabled: Boolean? = null
+  private var hold = HoldLatch()
   var pendingHandle: String = "Call"
   var pendingVideo: Boolean = true
   var pendingIncoming: Boolean = false
@@ -80,6 +82,14 @@ object SystemCallCenter {
   }
 
   fun reportFailed() {
+    val tracked = control != null || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl())
+    if (!shouldReportTelecomFailure(tracked, active, setupInProgress, failureReported.get())) {
+      return
+    }
+    if (!failureReported.compareAndSet(false, true)) {
+      return
+    }
+    hold = HoldLatch()
     disconnect(DisconnectCause.ERROR)
   }
 
@@ -90,7 +100,8 @@ object SystemCallCenter {
   fun wasAnswered(): Boolean = answered
 
   fun requestLocalEnd() {
-    if (control == null || endingLocally) {
+    val tracked = control != null || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl())
+    if (!tracked || endingLocally) {
       return
     }
     endingLocally = true
@@ -98,6 +109,17 @@ object SystemCallCenter {
   }
 
   fun pushAudioDevice(deviceId: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl()) {
+      if (applyingEndpoint || deviceId == lastDevice) {
+        return
+      }
+      lastDevice = deviceId
+      applyingEndpoint = true
+      PlatformTelecomSession.requestEndpoint(deviceId) {
+        applyingEndpoint = false
+      }
+      return
+    }
     val current = control ?: return
     if (applyingEndpoint || deviceId == lastDevice) {
       return
@@ -112,11 +134,19 @@ object SystemCallCenter {
     }
   }
 
-  fun pushMicrophone(enabled: Boolean): Boolean {
-    if (!isActive() || applyingMute) {
-      return applyingMute
+  fun pushMicrophone(enabled: Boolean) {
+    if (!shouldRecordDesiredMic(isActive(), applyingMute)) {
+      return
     }
-    return false
+    val push = mutePush(
+      enabled,
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && platformAttempted,
+    )
+    desiredMicEnabled = push.desiredMicEnabled
+    val muted = push.requestSystemMuted ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      PlatformTelecomSession.requestMuted(muted)
+    }
   }
 
   private fun displayIncoming(payload: JSONObject, callback: (String?, String?) -> Unit) {
@@ -142,6 +172,8 @@ object SystemCallCenter {
       return
     }
     setupInProgress = true
+    failureReported.set(false)
+    platformAttempted = false
     val intent = Intent(context, TelecomCallService::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       context.startForegroundService(intent)
@@ -156,16 +188,114 @@ object SystemCallCenter {
     }
     callLaunched = true
     val context = DailyRuntime.applicationContextOrNull() ?: return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      platformAttempted = true
+      try {
+        PlatformTelecomSession.start(
+          context,
+          pendingIncoming,
+          pendingVideo,
+          pendingHandle,
+          callAddress(pendingHandle),
+          platformCallbacks(context),
+        )
+        return
+      } catch (error: Exception) {
+        platformAttempted = false
+      }
+    }
+    startJetpackCall(context)
+  }
+
+  private fun platformCallbacks(context: android.content.Context): PlatformTelecomSession.Callbacks {
+    return object : PlatformTelecomSession.Callbacks {
+      override fun onAdded(incoming: Boolean) {
+        PlatformTelecomSession.syncDesiredMute(desiredMicEnabled)
+        if (incoming) {
+          val waiting = ready
+          ready = null
+          waiting?.invoke(true, null)
+          if (!pendingValid) {
+            disconnect(DisconnectCause.ERROR)
+          }
+        } else {
+          // Outgoing calls become active through CallControl.setActive inside the session
+          // only after Telecom accepts the add. The Jetpack path does that in the scope;
+          // the platform session reports it here by asking Telecom directly.
+          activateOutgoing()
+        }
+      }
+
+      override fun onAddFailed(message: String) {
+        platformAttempted = false
+        startJetpackCall(context)
+      }
+
+      override fun onAnswered() {
+        joinAnsweredCall()
+      }
+
+      override fun onDisconnected() {
+        onDisconnected(DisconnectCause(DisconnectCause.REMOTE))
+      }
+
+      override fun onSetActive() {
+        onActive()
+      }
+
+      override fun onSetInactive() {
+        onInactive()
+      }
+
+      override fun onMuteChanged(muted: Boolean) {
+        val decision = decideSystemMute(desiredMicEnabled, muted)
+        desiredMicEnabled = decision.desiredMicEnabled
+        val enabled = decision.applyDailyMicEnabled ?: return
+        applyingMute = true
+        DailyClientRegistry.applySystemMute(enabled)
+        applyingMute = false
+      }
+
+      override fun onEndpointChanged(deviceId: String) {
+        if (deviceId == lastDevice) {
+          return
+        }
+        lastDevice = deviceId
+        applyingEndpoint = true
+        DailyClientRegistry.applySystemAudioDevice(deviceId)
+        applyingEndpoint = false
+      }
+
+      override fun onEnded() {
+        releaseCall(context)
+      }
+    }
+  }
+
+  private fun activateOutgoing() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+      return
+    }
+    val exec = DailyRuntime.applicationContextOrNull()?.mainExecutor ?: return
+    // setActive is invoked through the stored control inside the session.
+    PlatformTelecomSession.activate(exec) { error ->
+      if (error != null) {
+        fail(wireError("systemCallEnded", error))
+        return@activate
+      }
+      active = true
+      val waiting = ready
+      ready = null
+      waiting?.invoke(true, null)
+    }
+  }
+
+  private fun startJetpackCall(context: android.content.Context) {
     ensureRegistered()
     val manager = callsManager ?: return
-    val address = if (pendingHandle.all { it.isDigit() || it == '+' }) {
-      Uri.fromParts("tel", pendingHandle, null)
-    } else {
-      Uri.parse("sip:${pendingHandle}")
-    }
     val attributes = CallAttributesCompat(
       pendingHandle,
-      address,
+      callAddress(pendingHandle),
       if (pendingIncoming) CallAttributesCompat.DIRECTION_INCOMING else CallAttributesCompat.DIRECTION_OUTGOING,
       if (pendingVideo) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
       CallAttributesCompat.SUPPORTS_SET_INACTIVE,
@@ -174,7 +304,7 @@ object SystemCallCenter {
       try {
         manager.addCall(
           attributes,
-          onAnswer = { onAnswered() },
+          onAnswer = { joinAnsweredCall() },
           onDisconnect = { cause -> onDisconnected(cause) },
           onSetActive = { onActive() },
           onSetInactive = { onInactive() },
@@ -195,8 +325,11 @@ object SystemCallCenter {
           }
           launch {
             isMuted.collect { muted ->
+              val decision = decideSystemMute(desiredMicEnabled, muted)
+              desiredMicEnabled = decision.desiredMicEnabled
+              val enabled = decision.applyDailyMicEnabled ?: return@collect
               applyingMute = true
-              DailyClientRegistry.applySystemMute(!muted)
+              DailyClientRegistry.applySystemMute(enabled)
               applyingMute = false
             }
           }
@@ -222,18 +355,34 @@ object SystemCallCenter {
       } catch (error: Exception) {
         fail(wireError("callNotPermitted", error.message ?: "Could not add the system call"))
       } finally {
-        control = null
-        active = false
-        setupInProgress = false
-        endingLocally = false
-        answered = false
-        callLaunched = false
-        TelecomCallService.stop(context)
+        releaseCall(context)
       }
     }
   }
 
-  private suspend fun onAnswered() {
+  private fun callAddress(handle: String): Uri {
+    return if (handle.all { it.isDigit() || it == '+' }) {
+      Uri.fromParts("tel", handle, null)
+    } else {
+      Uri.parse("sip:$handle")
+    }
+  }
+
+  private fun releaseCall(context: android.content.Context) {
+    control = null
+    active = false
+    setupInProgress = false
+    endingLocally = false
+    answered = false
+    callLaunched = false
+    platformAttempted = false
+    failureReported.set(false)
+    desiredMicEnabled = null
+    hold = HoldLatch()
+    TelecomCallService.stop(context)
+  }
+
+  private fun joinAnsweredCall() {
     answered = true
     val url = pendingJoinUrl
     val token = pendingJoinToken
@@ -241,12 +390,13 @@ object SystemCallCenter {
     pendingJoinToken = null
     DailyClientRegistry.emitSystemEvent("systemCallAnswered", JSONObject().put("handle", pendingHandle))
     if (url != null) {
-      val payload = JSONObject().put("url", url)
-      if (token != null) {
-        payload.put("token", token)
-      }
+      val payload = systemJoinPayload(url, token)
       val clientId = DailyClientRegistry.clientForSystemJoin()
-      DailyClientRegistry.perform(clientId, "join", payload) { _, _ -> }
+      DailyClientRegistry.perform(clientId, "join", payload) { _, error ->
+        if (error != null) {
+          reportFailed()
+        }
+      }
     }
   }
 
@@ -261,21 +411,26 @@ object SystemCallCenter {
   }
 
   private fun onActive() {
-    if (paused) {
-      paused = false
-      DailyClientRegistry.applyPublishing(pausedCamera, pausedMicrophone)
-    }
+    val current = DailyClientRegistry.localPublishing()
+    val step = resumeFromHold(hold, TrackPublishing(current.first, current.second))
+    hold = step.latch
+    val publish = step.publish ?: return
+    DailyClientRegistry.applyPublishing(publish.camera, publish.microphone)
   }
 
   private fun onInactive() {
     val publishing = DailyClientRegistry.localPublishing()
-    pausedCamera = publishing.first
-    pausedMicrophone = publishing.second
-    paused = true
-    DailyClientRegistry.applyPublishing(false, false)
+    val step = pauseForHold(hold, TrackPublishing(publishing.first, publishing.second))
+    hold = step.latch
+    val publish = step.publish ?: return
+    DailyClientRegistry.applyPublishing(publish.camera, publish.microphone)
   }
 
   private fun disconnect(code: Int) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && PlatformTelecomSession.hasControl()) {
+      PlatformTelecomSession.disconnect(code)
+      return
+    }
     val current = control ?: run {
       active = false
       setupInProgress = false

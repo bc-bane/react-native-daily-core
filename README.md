@@ -44,7 +44,7 @@ Daily ships [iOS and Android SDKs on a shared Rust core](https://www.daily.co/bl
 - The camera publishes VP8 with Daily Adaptive Bitrate by default. `updatePublishing` changes the codec, the opening bitrate, or that cap. iOS can publish a single H.265 stream with `preferredCodec: 'h265'`. The iOS Adaptive HEVC encodings mode (H.265 plus an H.264 fallback) stays on the SDK default.
 - Install does not pull in `@daily-co/react-native-webrtc`, a background timer, or a random-bytes polyfill.
 
-[Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the long version of this choice: media path, install, system calls, and a pros/cons chart against the `daily-js` client. Apps moving off that package should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.42.0 mobile SDKs do not expose (dial-out, waiting rooms) are listed in [docs/native-api.md](docs/native-api.md). Custom video and audio use `CustomVideoSource` and `CustomAudioSource`.
+[Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the long version of this choice: media path, install, system calls, and a pros/cons chart against the `daily-js` client. Apps moving off that package should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. The Cursor skill for that rewrite is [`.cursor/skills/migrate-from-daily-js/SKILL.md`](.cursor/skills/migrate-from-daily-js/SKILL.md). Copy it into the app so the agent loads it there. Owner-only features that the 0.42.0 mobile SDKs do not expose (dial-out, waiting rooms) are listed in [docs/native-api.md](docs/native-api.md). Custom video and audio use `CustomVideoSource` and `CustomAudioSource`.
 
 ## How a call is put together
 
@@ -77,26 +77,18 @@ Read state from the client. Change it with a method. React to the next snapshot 
 
 ## Install
 
-React Native 0.82 or newer (New Architecture), Node 22.13 or newer, iOS 16.4 or newer, Android `minSdkVersion` 24 or newer.
+React Native 0.82 or newer (New Architecture), Node 22.13 or newer, iOS 16.4 or newer, Android `minSdkVersion` 24 or newer, Kotlin 2.2 or newer.
+
+Vanilla:
 
 ```bash
 npm install react-native-daily-core
 cd ios && pod install
 ```
 
-Expo:
+Then set the iOS usage strings and `audio` background mode, and confirm the Android `minSdk` and Kotlin version. The library manifest merges the meeting permissions and foreground services. Screen share on iOS is `npx react-native-daily-core setup-ios-screen-share`. System calls are a separate native flag, off until you add it. The copy-paste plist and manifest are in [Installation](docs/installation.md).
 
-```json
-{
-  "plugins": [
-    ["react-native-daily-core", {"enableScreenShare": true, "enableSystemCall": false}]
-  ]
-}
-```
-
-`enableScreenShare` adds the iOS ReplayKit upload extension. `enableSystemCall` is the only switch that adds CallKit, the `voip` background mode, `MANAGE_OWN_CALLS`, and the Android Telecom service. Leave it off until you have read [System calls](docs/system-calls.md).
-
-Camera and microphone usage strings, the iOS `audio` background mode, and the Android meeting foreground service are part of a normal call. A fully muted call can still be suspended: `audio` keeps the process alive while a session is playing. Full steps, permissions, and the vanilla-app equivalents of the plugin are in [Installation](docs/installation.md).
+Expo apps add the config plugin and ship a development build. This package does not run in Expo Go. `enableScreenShare` adds the iOS ReplayKit extension. `enableSystemCall` adds CallKit and Android Telecom. Both default to false. The plugin options, `expo-build-properties` floors, and the App Group step are in [Installation](docs/installation.md). Leave system calls off until you have read [System calls](docs/system-calls.md).
 
 ## A call screen
 
@@ -195,7 +187,7 @@ Failures reject with `DailyCallError` (`code` and `message`). Listen for `error`
 | [Errors](docs/errors.md) | `DailyCallError` codes |
 | [Reference](docs/reference.md) | Method, getter, event, and prop lookup |
 | [Native API](docs/native-api.md) | What 0.42.0 ships, and what stays on your server |
-| [Migration](MIGRATION.md) | From `@daily-co/react-native-daily-js` |
+| [Migration](MIGRATION.md) | From `@daily-co/react-native-daily-js`. The agent skill is [`.cursor/skills/migrate-from-daily-js`](.cursor/skills/migrate-from-daily-js/SKILL.md) |
 
 ## Requirements
 

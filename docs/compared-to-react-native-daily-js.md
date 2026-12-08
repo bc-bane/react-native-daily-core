@@ -165,4 +165,4 @@ The two packages should not be imported together. They pull different WebRTC sta
 - [Concepts](concepts.md) for the call model this package actually implements.
 - [System calls](system-calls.md) for the phone-call integration the other library does not have.
 - [Native API](native-api.md) for the methods that stop at the 0.42.0 SDK boundary.
-- [MIGRATION.md](../MIGRATION.md) for the method, event, and install map if you are rewriting an existing `@daily-co/react-native-daily-js` app.
+- [MIGRATION.md](../MIGRATION.md) for the method, event, and install map if you are rewriting an existing `@daily-co/react-native-daily-js` app. Copy [`.cursor/skills/migrate-from-daily-js`](../.cursor/skills/migrate-from-daily-js/SKILL.md) into that app so Cursor follows the map.

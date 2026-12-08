@@ -1,6 +1,6 @@
 import type {CustomAudioSource, CustomVideoFrame, CustomVideoSource} from './customSource';
 import {DailyCallError, toDailyCallError} from './errors';
-import {unwrapWire} from './contract/wire';
+import {canonicalNetworkStatus, canonicalTranscriptionTimestamp, unwrapWire} from './contract/wire';
 import {
   getNativeDailyCallClientModule,
   subscribeDailyAudioLevels,
@@ -42,6 +42,42 @@ import type {
 } from './types';
 
 type Handler<T> = (payload: T) => void;
+
+/** Events that replace a field in the cache. Everything else is delivered once and is not revision-gated. */
+const CACHE_EVENTS = new Set<string>([
+  'callStateUpdated',
+  'participantJoined',
+  'participantUpdated',
+  'participantLeft',
+  'participantCountsUpdated',
+  'activeSpeakerChanged',
+  'inputsUpdated',
+  'publishingUpdated',
+  'subscriptionsUpdated',
+  'subscriptionProfilesUpdated',
+  'availableDevicesUpdated',
+  'audioDeviceUpdated',
+  'networkStatsUpdated',
+  'localAudioLevel',
+  'remoteParticipantsAudioLevel',
+  'callConfigurationUpdated',
+]);
+
+function presentEvent(type: string, data: unknown): unknown {
+  if (type === 'transcriptionMessage' && data && typeof data === 'object') {
+    const message = data as {timestamp?: unknown};
+    if (typeof message.timestamp === 'string') {
+      return {...message, timestamp: canonicalTranscriptionTimestamp(message.timestamp)};
+    }
+  }
+  if (type === 'networkConnectionStatusUpdated' && data && typeof data === 'object') {
+    const update = data as {status?: unknown};
+    if (typeof update.status === 'string') {
+      return {...update, status: canonicalNetworkStatus(update.status)};
+    }
+  }
+  return data;
+}
 
 const emptyInputs = (): InputSettings => ({
   camera: {isEnabled: false},
@@ -129,11 +165,16 @@ export class CallClient {
         return;
       }
       const wire = unwrapWire(event.payload);
+      const data = presentEvent(event.type, wire.data);
+      if (!CACHE_EVENTS.has(event.type)) {
+        this.emit(event.type, data);
+        return;
+      }
       if (!this.applyRevision(wire.rev)) {
         return;
       }
-      this.applyEvent(event.type as CallClientEventName, wire.data);
-      this.emit(event.type, wire.data);
+      this.applyEvent(event.type as CallClientEventName, data);
+      this.emit(event.type, data);
       this.notify();
     });
     this.audioLevels = subscribeDailyAudioLevels(level => {
@@ -523,7 +564,15 @@ export class CallClient {
         new DailyCallError('systemCallDisabled', 'System call integration is not enabled'),
       );
     }
-    return this.mutate('reportIncomingCall', options);
+    if (this.destroyed) {
+      return Promise.reject(new DailyCallError('released', 'CallClient has been released'));
+    }
+    return getNativeDailyCallClientModule()
+      .perform(0, 'displayIncomingCall', JSON.stringify(options))
+      .then(() => undefined)
+      .catch(caught => {
+        throw toDailyCallError(caught);
+      });
   }
 
   private async seedFromNative(): Promise<void> {
@@ -737,19 +786,9 @@ export class CallClient {
     if (snapshot.callConfiguration !== undefined) {
       this.callConfigurationValue = snapshot.callConfiguration;
     }
-    if (snapshot.localAudioLevel !== undefined) {
-      this.localAudioLevelValue = snapshot.localAudioLevel;
-    }
-    if (snapshot.remoteParticipantsAudioLevel !== undefined) {
-      this.remoteAudioLevelsValue = snapshot.remoteParticipantsAudioLevel;
-    }
-    if (snapshot.subscriptions) {
-      this.subscriptionsValue = snapshot.subscriptions;
-    }
-    if (snapshot.subscriptionProfiles) {
-      this.subscriptionProfilesValue = snapshot.subscriptionProfiles;
-    }
     if (snapshot.callState === 'left') {
+      this.subscriptionsValue = {};
+      this.subscriptionProfilesValue = {};
       if (snapshot.activeSpeaker === undefined) {
         this.activeSpeakerValue = null;
       }
@@ -764,6 +803,13 @@ export class CallClient {
       }
       if (snapshot.remoteParticipantsAudioLevel === undefined) {
         this.remoteAudioLevelsValue = {};
+      }
+    } else {
+      if (snapshot.subscriptions) {
+        this.subscriptionsValue = snapshot.subscriptions;
+      }
+      if (snapshot.subscriptionProfiles) {
+        this.subscriptionProfilesValue = snapshot.subscriptionProfiles;
       }
     }
   }

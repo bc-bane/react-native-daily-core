@@ -574,6 +574,121 @@ describe('CallClient cache', () => {
     expect(frame.dataY.byteLength).toBe(4);
   });
 
+  test('a one-shot event still arrives after a newer cache revision', async () => {
+    const call = await createCall();
+    const messages: string[] = [];
+    call.on('appMessage', event => {
+      messages.push(event.message);
+    });
+    emit(call.id, 'callStateUpdated', {rev: 4, data: {state: 'joined'}});
+    emit(call.id, 'appMessage', {rev: 2, data: {message: 'hello', from: 'remote'}});
+    expect(call.callState()).toBe('joined');
+    expect(messages).toEqual(['hello']);
+  });
+
+  test('transcription timestamps and connection status are normalized', async () => {
+    const call = await createCall();
+    let timestamp = '';
+    let status = '';
+    call.on('transcriptionMessage', event => {
+      timestamp = event.timestamp;
+    });
+    call.on('networkConnectionStatusUpdated', event => {
+      status = event.status;
+    });
+    emit(call.id, 'transcriptionMessage', {
+      participantId: 'remote',
+      text: 'hi',
+      timestamp: '2020-01-02T03:04:05Z',
+    });
+    emit(call.id, 'networkConnectionStatusUpdated', {
+      status: 'NetworkConnectionStatusUpdate(connection=signalling, event=connected)',
+    });
+    expect(timestamp).toBe('2020-01-02T03:04:05.000Z');
+    expect(status).toBe('signalling:connected');
+  });
+
+  test('leave clears subscriptions the snapshot does not mention', async () => {
+    const local = participant('local', 'Ada');
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'leave') {
+        return JSON.stringify({callState: 'left', participants: {local, all: {local}}});
+      }
+      return JSON.stringify({callState: 'joined', participants: {local, all: {local}}});
+    });
+    const call = await createCall();
+    emit(call.id, 'subscriptionsUpdated', {
+      remote: {profile: 'base', media: {camera: 'subscribed'}},
+    });
+    emit(call.id, 'subscriptionProfilesUpdated', {
+      base: {camera: 'subscribed'},
+    });
+    expect(call.subscriptions().remote?.profile).toBe('base');
+    await call.leave();
+    expect(call.subscriptions()).toEqual({});
+    expect(call.subscriptionProfiles()).toEqual({});
+  });
+
+  test('a joined snapshot replaces subscriptions, and leave clears them even if the snapshot still lists some', async () => {
+    const local = participant('local', 'Ada');
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'setUserName') {
+        return JSON.stringify({
+          rev: 3,
+          callState: 'joined',
+          subscriptions: {remote: {profile: 'active', media: {camera: 'subscribed'}}},
+          subscriptionProfiles: {base: {camera: 'staged'}},
+        });
+      }
+      if (action === 'leave') {
+        return JSON.stringify({
+          rev: 4,
+          callState: 'left',
+          subscriptions: {remote: {profile: 'active', media: {camera: 'subscribed'}}},
+          participants: {local, all: {local}},
+        });
+      }
+      return JSON.stringify({callState: 'initialized'});
+    });
+    const call = await createCall();
+    await call.setUserName('Ada');
+    expect(call.subscriptions().remote?.profile).toBe('active');
+    expect(call.subscriptionProfiles().base?.camera).toBe('staged');
+    await call.leave();
+    expect(call.subscriptions()).toEqual({});
+    expect(call.subscriptionProfiles()).toEqual({});
+  });
+
+  test('a command snapshot does not zero the audio level', async () => {
+    native.perform.mockImplementation(async (_id: number, action: string) => {
+      if (action === 'setUserName') {
+        return JSON.stringify({rev: 5, callState: 'joined', localAudioLevel: 0});
+      }
+      return JSON.stringify({callState: 'initialized'});
+    });
+    const call = await createCall();
+    emit(call.id, 'localAudioLevel', {rev: 2, data: {audioLevel: 0.4}});
+    await call.setUserName('Ada');
+    expect(call.localAudioLevel()).toBe(0.4);
+  });
+
+  test('reportIncomingCall shows the system incoming call', async () => {
+    const call = await CallClient.create({systemCall: {displayName: 'Acme'}});
+    await call.reportIncomingCall({
+      callId: 'abc',
+      handle: 'Ada',
+      url: 'https://example.daily.co/room',
+      token: 'a"b',
+    });
+    const incoming = native.perform.mock.calls.find(args => args[1] === 'displayIncomingCall');
+    expect(incoming?.[0]).toBe(0);
+    expect(JSON.parse(String(incoming?.[2]))).toMatchObject({
+      callId: 'abc',
+      handle: 'Ada',
+      token: 'a"b',
+    });
+  });
+
   test('callConfigurationUpdated replaces the cached configuration', async () => {
     const call = await createCall();
     emit(call.id, 'callConfigurationUpdated', {callConfiguration: {roomName: 'studio'}});

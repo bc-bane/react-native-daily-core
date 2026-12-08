@@ -27,6 +27,14 @@ def getExtOrIntegerDefault(name) {
 android {
   namespace "com.daily.reactlibrary"
 
+  sourceSets {
+    main {
+      kotlin {
+        srcDirs += "${projectDir}/../native/DailyCoreContract/kotlin/src/main/kotlin"
+      }
+    }
+  }
+
   ndkVersion getExtOrDefault("ndkVersion")
   compileSdkVersion getExtOrIntegerDefault("compileSdkVersion")
 

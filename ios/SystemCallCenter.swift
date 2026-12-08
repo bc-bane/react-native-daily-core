@@ -20,8 +20,9 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
   private var pendingJoinToken: String?
   private var audioActivated = false
   private var endingLocally = false
+  private var applyingMute = false
+  private var hold = HoldLatch()
   private var hasVideo = true
-  private var pausedPublishing: (camera: Bool, microphone: Bool)?
   private let tokenHandler: (String) -> Void = { token in
     NotificationCenter.default.post(name: .dailyVoIPToken, object: token)
   }
@@ -69,6 +70,7 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
       return
     }
     setupInProgress = true
+    hold = HoldLatch()
     self.hasVideo = hasVideo
     let id = UUID()
     activeCallId = id
@@ -111,6 +113,21 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
     activeCallId = nil
     setupInProgress = false
     audioActivated = false
+    hold = HoldLatch()
+  }
+
+  func pushMicrophone(enabled: Bool) {
+    guard shouldPushCallKitMute(hasActiveCall: activeCallId != nil, applyingMute: applyingMute),
+          let id = activeCallId else { return }
+    applyingMute = true
+    let action = CXSetMutedCallAction(call: id, muted: !enabled)
+    controller.request(CXTransaction(action: action)) { error in
+      Task { @MainActor in
+        if error != nil {
+          self.applyingMute = false
+        }
+      }
+    }
   }
 
   private func configure(_ payload: [String: Any]) {
@@ -152,6 +169,7 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
       return
     }
     setupInProgress = true
+    hold = HoldLatch()
     activeCallId = uuid
     let update = CXCallUpdate()
     update.remoteHandle = CXHandle(type: .generic, value: handle)
@@ -181,8 +199,13 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
     activeCallId = nil
     setupInProgress = false
     audioActivated = false
+    hold = HoldLatch()
+    applyingMute = false
     pendingActivation?(false, wireError(code: "systemCallEnded", message: "CallKit provider reset"))
     pendingActivation = nil
+    if let clientId = DailyClientRegistry.shared.existingClientId() {
+      DailyClientRegistry.shared.perform(clientId, action: "leave", payloadJson: "{}") { _, _ in }
+    }
   }
 
   func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
@@ -201,6 +224,7 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
     action.fulfill()
     let locally = endingLocally
+    hold = HoldLatch()
     activeCallId = nil
     setupInProgress = false
     let waiting = pendingActivation
@@ -218,56 +242,61 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
-    let payload = "{\"microphone\":\(action.isMuted ? "false" : "true")}"
+    applyingMute = true
+    let payload = jsonString(["microphone": !action.isMuted])
     guard let clientId = DailyClientRegistry.shared.existingClientId() else {
+      applyingMute = false
       action.fail()
       return
     }
     DailyClientRegistry.shared.perform(clientId, action: "setInputsEnabled", payloadJson: payload) { _, error in
-      if error == nil {
-        action.fulfill()
-      } else {
-        action.fail()
+      Task { @MainActor in
+        self.applyingMute = false
+        if error == nil {
+          action.fulfill()
+        } else {
+          action.fail()
+        }
       }
     }
   }
 
   func provider(_ provider: CXProvider, perform action: CXSetHeldCallAction) {
-    let publishing = action.isOnHold ? "false" : "true"
-    let payload = "{\"camera\":\(publishing),\"microphone\":\(publishing)}"
-    guard let clientId = DailyClientRegistry.shared.existingClientId() else {
-      action.fail()
-      return
-    }
-    DailyClientRegistry.shared.perform(clientId, action: "setIsPublishing", payloadJson: payload) { _, error in
+    let finish: (String?) -> Void = { error in
       if error == nil {
         action.fulfill()
       } else {
         action.fail()
       }
     }
+    if action.isOnHold {
+      pausePublishingForHold(finish)
+    } else {
+      resumePublishingFromHold(finish)
+    }
   }
 
   func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
     audioActivated = true
-    if let paused = pausedPublishing {
-      pausedPublishing = nil
-      let payload = "{\"camera\":\(paused.camera),\"microphone\":\(paused.microphone)}"
-      if let clientId = DailyClientRegistry.shared.existingClientId() {
-        DailyClientRegistry.shared.perform(clientId, action: "setIsPublishing", payloadJson: payload) { _, _ in }
-      }
+    if hold.holding {
+      resumePublishingFromHold { _ in }
       return
     }
     let ready = pendingActivation
     pendingActivation = nil
     ready?(true, nil)
     if let url = pendingJoinURL {
-      let token = pendingJoinToken.map { ",\"token\":\"\($0)\"" } ?? ""
-      let payload = "{\"url\":\"\(url)\"\(token)}"
+      let payload = systemJoinPayload(url: url, token: pendingJoinToken)
       pendingJoinURL = nil
       pendingJoinToken = nil
       let clientId = DailyClientRegistry.shared.clientForSystemJoin()
-      DailyClientRegistry.shared.perform(clientId, action: "join", payloadJson: payload) { _, _ in }
+      DailyClientRegistry.shared.perform(clientId, action: "join", payloadJson: payload) { _, error in
+        if error != nil {
+          Task { @MainActor in
+            self.reportFailed()
+          }
+        }
+      }
     }
   }
 
@@ -275,11 +304,40 @@ final class SystemCallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelega
     let ended = activeCallId == nil
     audioActivated = false
     if !ended {
-      pausedPublishing = DailyClientRegistry.shared.localPublishing()
-      let payload = "{\"camera\":false,\"microphone\":false}"
-      if let clientId = DailyClientRegistry.shared.existingClientId() {
-        DailyClientRegistry.shared.perform(clientId, action: "setIsPublishing", payloadJson: payload) { _, _ in }
-      }
+      pausePublishingForHold { _ in }
+    }
+  }
+
+  private func pausePublishingForHold(_ done: @escaping (String?) -> Void) {
+    let current = DailyClientRegistry.shared.localPublishing()
+    let step = pauseForHold(hold, current: TrackPublishing(camera: current.camera, microphone: current.microphone))
+    hold = step.latch
+    guard let next = step.publish else {
+      done(nil)
+      return
+    }
+    publish(camera: next.camera, microphone: next.microphone, done)
+  }
+
+  private func resumePublishingFromHold(_ done: @escaping (String?) -> Void) {
+    let current = DailyClientRegistry.shared.localPublishing()
+    let step = resumeFromHold(hold, current: TrackPublishing(camera: current.camera, microphone: current.microphone))
+    hold = step.latch
+    guard let next = step.publish else {
+      done(nil)
+      return
+    }
+    publish(camera: next.camera, microphone: next.microphone, done)
+  }
+
+  private func publish(camera: Bool, microphone: Bool, _ done: @escaping (String?) -> Void) {
+    guard let clientId = DailyClientRegistry.shared.existingClientId() else {
+      done(wireError(code: "unknownClient", message: "No CallClient is available"))
+      return
+    }
+    let payload = jsonString(["camera": camera, "microphone": microphone])
+    DailyClientRegistry.shared.perform(clientId, action: "setIsPublishing", payloadJson: payload) { _, error in
+      done(error)
     }
   }
 

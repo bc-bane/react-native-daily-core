@@ -14,7 +14,10 @@ Pod::Spec.new do |s|
   # Must match nitro.json iosModuleName so the Swift module and the clang module agree.
   s.module_name  = "ReactNativeDailyCore"
   s.source       = { :git => "https://github.com/bc-bane/react-native-daily-core.git", :tag => "#{s.version}" }
-  s.source_files = "ios/**/*.{h,m,mm,swift}"
+  s.source_files = [
+    "ios/**/*.{h,m,mm,swift}",
+    "native/DailyCoreContract/Sources/DailyCoreContract/**/*.swift",
+  ]
   s.static_framework = true
   s.frameworks = "AVFoundation", "CallKit", "PushKit"
   s.swift_version = "5.9"

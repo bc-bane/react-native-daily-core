@@ -1,5 +1,7 @@
 /dist
-.cursor/
+.cursor/*
+!.cursor/skills/
+!.cursor/skills/**
 
 # node.js
 #
@@ -9,4 +11,6 @@ yarn-error.log
 
 android/build
 native/DailyCoreContract/.build
+native/DailyCoreContract/kotlin/.gradle
+native/DailyCoreContract/kotlin/build
 *.iml

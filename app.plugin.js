@@ -97,9 +97,11 @@ function withDailyAndroid(config, options) {
         },
       });
       application.service = application.service || [];
-      application.service = application.service.filter(
-        entry => entry.$['android:name'] !== 'com.daily.reactlibrary.TelecomCallService',
-      );
+      application.service = application.service.filter(entry => {
+        const name = entry.$['android:name'];
+        return name !== 'com.daily.reactlibrary.TelecomCallService' &&
+          name !== 'com.daily.reactlibrary.DailyTransactionalConnectionService';
+      });
       if (options.enableSystemCall) {
         application.service.push({
           $: {
@@ -107,6 +109,18 @@ function withDailyAndroid(config, options) {
             'android:exported': 'false',
             'android:foregroundServiceType': 'phoneCall|camera|microphone',
           },
+        });
+        application.service.push({
+          $: {
+            'android:name': 'com.daily.reactlibrary.DailyTransactionalConnectionService',
+            'android:exported': 'true',
+            'android:permission': 'android.permission.BIND_TELECOM_CONNECTION_SERVICE',
+          },
+          'intent-filter': [
+            {
+              action: [{$: {'android:name': 'android.telecom.ConnectionService'}}],
+            },
+          ],
         });
       }
     }

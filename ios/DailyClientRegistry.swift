@@ -475,8 +475,8 @@ private final class CallBox: NSObject, CallClientDelegate {
   private var networkStatsJson: Any = NSNull()
   private var screenShareWait: Completion?
   private var screenSharePicker: UIView?
-  private var awaitingBroadcast = false
-  private var broadcastLive = false
+  private var screenShare = ScreenShareWatch()
+  private var screenShareWatch: DispatchWorkItem?
   private var stopWait: Completion?
 
   init(clientId: Int) {
@@ -487,13 +487,21 @@ private final class CallBox: NSObject, CallClientDelegate {
   }
 
   func teardown() {
-    let state = client.callState
-    if state == .joined || state == .joining {
-      client.leave { [self] _ in
-        self.client.delegate = nil
-      }
-    } else {
-      client.delegate = nil
+    let client = self.client
+    client.delegate = nil
+    let callState: String
+    switch client.callState {
+    case .joined:
+      callState = "joined"
+    case .joining:
+      callState = "joining"
+    case .leaving:
+      callState = "leaving"
+    default:
+      callState = "other"
+    }
+    if shouldLeaveOnDestroy(callState: callState) {
+      client.leave { _ in }
     }
   }
 
@@ -524,6 +532,9 @@ private final class CallBox: NSObject, CallClientDelegate {
     case "setIceConfig":
       client.set(iceConfig: iceConfig(payload["iceConfig"] as? [String: Any])) { result in self.finish(result, completion) }
     case "setInputsEnabled":
+      if let microphone = payload["microphone"] as? Bool {
+        SystemCallCenter.shared.pushMicrophone(enabled: microphone)
+      }
       setInputs(payload, completion)
     case "updateInputs":
       updateInputs(payload, completion)
@@ -646,8 +657,9 @@ private final class CallBox: NSObject, CallClientDelegate {
   }
 
   private func joinDaily(_ payload: [String: Any], _ completion: @escaping Completion) {
-    guard let urlString = payload["url"] as? String, let url = URL(string: urlString) else {
-      completion(nil, "A room URL is required")
+    guard let urlString = parsableRoomURL(payload["url"] as? String), let url = URL(string: urlString) else {
+      SystemCallCenter.shared.reportFailed()
+      completion(nil, wireError(code: "daily", message: "A room URL is required"))
       return
     }
     let token = (payload["token"] as? String).map { MeetingToken(stringValue: $0) }
@@ -759,31 +771,61 @@ private final class CallBox: NSObject, CallClientDelegate {
       }
       self.screenSharePicker = picker
       self.screenShareWait = completion
-      self.awaitingBroadcast = true
       button.sendActions(for: .touchUpInside)
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(self.screenShareAppWillResign),
+        name: UIApplication.willResignActiveNotification,
+        object: nil
+      )
       NotificationCenter.default.addObserver(
         self,
         selector: #selector(self.screenShareAppBecameActive),
         name: UIApplication.didBecomeActiveNotification,
         object: nil
       )
+      self.applyScreenShare(stepScreenShare(self.screenShare, .present))
     }
+  }
+
+  @objc private func screenShareAppWillResign() {
+    applyScreenShare(stepScreenShare(screenShare, .willResignActive))
   }
 
   @objc private func screenShareAppBecameActive() {
-    guard awaitingBroadcast else { return }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
-      guard let self, self.awaitingBroadcast, !self.broadcastLive else { return }
-      self.finishScreenShareWait(
-        nil,
-        wireError(code: "screenShareCanceled", message: "Screen share was canceled")
-      )
-      self.emit("screenShareCanceled", [:])
+    applyScreenShare(stepScreenShare(screenShare, .didBecomeActive))
+  }
+
+  private func applyScreenShare(_ step: ScreenShareStep) {
+    screenShare = step.watch
+    switch step.command {
+    case .schedule(let delay, let token):
+      armScreenShareWatch(after: delay, token: token)
+    case .failCanceled(let code, let message):
+      finishScreenShareWait(nil, wireError(code: code, message: message))
+      emit("screenShareCanceled", [:])
+    case nil:
+      break
     }
   }
 
+  private func armScreenShareWatch(after delay: TimeInterval, token: Int) {
+    screenShareWatch?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      let step = stepScreenShare(self.screenShare, .watchFired(token: token))
+      guard step.command != nil else { return }
+      self.applyScreenShare(step)
+    }
+    screenShareWatch = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+  }
+
   private func finishScreenShareWait(_ json: String?, _ error: String?) {
-    awaitingBroadcast = false
+    screenShare = stepScreenShare(screenShare, .settled).watch
+    screenShareWatch?.cancel()
+    screenShareWatch = nil
+    NotificationCenter.default.removeObserver(self, name: UIApplication.willResignActiveNotification, object: nil)
     NotificationCenter.default.removeObserver(self, name: UIApplication.didBecomeActiveNotification, object: nil)
     screenSharePicker?.removeFromSuperview()
     screenSharePicker = nil
@@ -797,7 +839,7 @@ private final class CallBox: NSObject, CallClientDelegate {
       self.hop {
         switch result {
         case .success:
-          if self.broadcastLive {
+          if self.screenShare.broadcastLive {
             self.stopWait = completion
           } else {
             completion(self.snapshot(), nil)
@@ -1027,21 +1069,23 @@ private final class CallBox: NSObject, CallClientDelegate {
   private func snapshot() -> String {
     revision += 1
     let participants = client.participants
-    let body: [String: Any] = [
-      "rev": revision,
-      "callState": client.callState.rawValue,
-      "participants": participantsJson(participants),
-      "participantCounts": ["present": client.participantCounts.present, "hidden": client.participantCounts.hidden],
-      "inputs": inputsJson(client.inputs),
-      "publishing": publishingJson(client.publishing),
-      "availableDevices": devicesJson(client.availableDevices),
-      "audioDevice": client.audioDevice.deviceID,
-      "activeSpeaker": activeSpeakerJson,
-      "networkStats": networkStatsJson,
-      "callConfiguration": client.callConfiguration.map { callConfigObject($0) } ?? NSNull(),
-      "localAudioLevel": 0,
-      "remoteParticipantsAudioLevel": [:] as [String: Double],
-    ]
+    let body = withCommandSnapshotFields(
+      [
+        "rev": revision,
+        "callState": client.callState.rawValue,
+        "participants": participantsJson(participants),
+        "participantCounts": ["present": client.participantCounts.present, "hidden": client.participantCounts.hidden],
+        "inputs": inputsJson(client.inputs),
+        "publishing": publishingJson(client.publishing),
+        "availableDevices": devicesJson(client.availableDevices),
+        "audioDevice": client.audioDevice.deviceID,
+        "activeSpeaker": activeSpeakerJson,
+        "networkStats": networkStatsJson,
+        "callConfiguration": client.callConfiguration.map { callConfigObject($0) } ?? NSNull(),
+      ],
+      subscriptions: subscriptionsObject(client.subscriptions),
+      subscriptionProfiles: subscriptionProfilesObject(client.subscriptionProfiles)
+    )
     return stringify(body)
   }
 
@@ -1172,14 +1216,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, networkConnectionStatusUpdated status: NetworkConnectionStatusUpdate) {
     hop {
-      let text: String
-      if let data = try? JSONEncoder().encode(status),
-         let string = String(data: data, encoding: .utf8) {
-        text = string
-      } else {
-        text = String(describing: status)
-      }
-      self.emit("networkConnectionStatusUpdated", ["status": text])
+      self.emit("networkConnectionStatusUpdated", ["status": networkStatusText(status)])
     }
   }
 
@@ -1201,27 +1238,35 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClient(_ callClient: CallClient, subscriptionsUpdated subscriptions: SubscriptionSettingsByID) {
     hop {
-      var body: [String: Any] = [:]
-      for id in subscriptions.keys {
-        guard let settings = subscriptions[id] else { continue }
-        body[normalizeParticipantId(id.uuidString)] = [
-          "profile": settings.profile.stringValue,
-          "media": mediaSubscriptionJson(settings.media),
-        ]
-      }
-      self.emit("subscriptionsUpdated", body)
+      self.emit("subscriptionsUpdated", self.subscriptionsObject(subscriptions))
     }
   }
 
   nonisolated func callClient(_ callClient: CallClient, subscriptionProfilesUpdated subscriptionProfiles: SubscriptionProfileSettingsByProfile) {
     hop {
-      var body: [String: Any] = [:]
-      for profile in subscriptionProfiles.keys {
-        guard let settings = subscriptionProfiles[profile] else { continue }
-        body[profile.stringValue] = mediaSubscriptionJson(settings)
-      }
-      self.emit("subscriptionProfilesUpdated", body)
+      self.emit("subscriptionProfilesUpdated", self.subscriptionProfilesObject(subscriptionProfiles))
     }
+  }
+
+  private func subscriptionsObject(_ subscriptions: SubscriptionSettingsByID) -> [String: Any] {
+    var body: [String: Any] = [:]
+    for id in subscriptions.keys {
+      guard let settings = subscriptions[id] else { continue }
+      body[normalizeParticipantId(id.uuidString)] = [
+        "profile": settings.profile.stringValue,
+        "media": mediaSubscriptionJson(settings.media),
+      ]
+    }
+    return body
+  }
+
+  private func subscriptionProfilesObject(_ subscriptionProfiles: SubscriptionProfileSettingsByProfile) -> [String: Any] {
+    var body: [String: Any] = [:]
+    for profile in subscriptionProfiles.keys {
+      guard let settings = subscriptionProfiles[profile] else { continue }
+      body[profile.stringValue] = mediaSubscriptionJson(settings)
+    }
+    return body
   }
 
   nonisolated func callClient(_ callClient: CallClient, recordingStartedWithStatus status: RecordingStatus) {
@@ -1307,8 +1352,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClientDidDetectStartOfSystemBroadcast(_ callClient: CallClient) {
     hop {
-      self.broadcastLive = true
-      self.awaitingBroadcast = false
+      self.screenShare = stepScreenShare(self.screenShare, .broadcastStarted).watch
       self.emit("systemBroadcastStarted", [:])
       self.client.updateInputs(.set(InputSettingsUpdate(screenVideo: .set(.enabled(true))))) { result in
         self.hop {
@@ -1325,7 +1369,7 @@ private final class CallBox: NSObject, CallClientDelegate {
 
   nonisolated func callClientDidDetectEndOfSystemBroadcast(_ callClient: CallClient) {
     hop {
-      self.broadcastLive = false
+      self.screenShare = stepScreenShare(self.screenShare, .broadcastEnded).watch
       self.emit("systemBroadcastStopped", [:])
       self.client.updateInputs(.set(InputSettingsUpdate(screenVideo: .set(.enabled(false))))) { result in
         self.hop {
@@ -1740,6 +1784,24 @@ private func networkStatsBody(_ stats: NetworkStats) -> [String: Any] {
 
 private func numberOrNull(_ value: Double?) -> Any {
   value.map { NSNumber(value: $0) } ?? NSNull()
+}
+
+private func networkStatusText(_ status: NetworkConnectionStatusUpdate) -> String {
+  let mirror = Mirror(reflecting: status)
+  var connection: String?
+  var event: String?
+  for child in mirror.children {
+    if child.label == "connection" {
+      connection = enumCaseName(String(describing: child.value))
+    }
+    if child.label == "event" {
+      event = enumCaseName(String(describing: child.value))
+    }
+  }
+  if let connection, let event {
+    return connectionStatusText(connection: connection, event: event)
+  }
+  return String(describing: status)
 }
 
 private func recordingStatusJson(_ status: RecordingStatus) -> [String: Any] {

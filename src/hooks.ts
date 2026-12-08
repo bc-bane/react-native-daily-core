@@ -1,4 +1,4 @@
-import {useSyncExternalStore} from 'react';
+import {useMemo, useSyncExternalStore} from 'react';
 import type {CallClient} from './CallClient';
 import type {
   AvailableDevices,
@@ -54,7 +54,10 @@ export function useParticipants(call: CallClient | null): Participants {
 /** Remote participant list derived from {@link useParticipants}. */
 export function useRemoteParticipants(call: CallClient | null): Participant[] {
   const {all} = useParticipants(call);
-  return Object.values(all).filter(person => !person.info.isLocal);
+  return useMemo(
+    () => Object.values(all).filter(person => !person.info.isLocal),
+    [all],
+  );
 }
 
 export function useInputs(call: CallClient | null): InputSettings {

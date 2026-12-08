@@ -27,16 +27,11 @@ class WireContractTest {
   }
 
   @Test
-  fun foregroundTypesFollowTheInputs() {
-    val audioOnly = meetingForegroundTypeMask(camera = false, microphone = true)
-    val camera = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-    val microphone = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-    assertEquals(microphone, audioOnly)
-    assertEquals(0, audioOnly and camera)
-    val system = systemCallForegroundTypeMask(camera = true, microphone = false)
-    assertEquals(
-      android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or camera,
-      system,
-    )
+  fun foregroundTypesFollowTheAndroidServiceConstants() {
+    assertEquals(128, meetingForegroundTypeMask(camera = false, microphone = true))
+    assertEquals(64, meetingForegroundTypeMask(camera = true, microphone = false))
+    assertEquals(0, meetingForegroundTypeMask(camera = false, microphone = false))
+    assertEquals(4 or 64, systemCallForegroundTypeMask(camera = true, microphone = false))
+    assertEquals(4 or 128, systemCallForegroundTypeMask(camera = false, microphone = true))
   }
 }

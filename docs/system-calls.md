@@ -12,7 +12,7 @@ Turn this on only if the product should look like a phone call. A meeting app th
 
 **Incoming.** A VoIP push, or your own push handler, asks the library to show the system incoming-call UI. If the payload includes a room URL, answering joins that room inside the audio-activation callback. Your React app can still be launching. The next `CallClient.create()` adopts the native client that already joined.
 
-**In call.** The system mute button turns the Daily microphone input off or on. Hold stops publishing camera and microphone and restores the previous publishing when the call becomes active again. Ending the call from the system UI leaves the Daily room. Ending it from your Leave button ends the system call and then leaves the room.
+**In call.** The system mute button turns the Daily microphone input off or on. On Android 15 and later, muting from the app also asks Telecom to move that button, through `CallControl.requestMuteState`. If Telecom rejects the request, Daily stays muted and the system button stays where it was. Older Android versions have no such request, so the system button changes only when the person taps it. Hold stops publishing camera and microphone and restores the previous publishing when the call becomes active again. Ending the call from the system UI leaves the Daily room. Ending it from your Leave button ends the system call and then leaves the room.
 
 **One call.** The CallKit provider is configured with one call group and one call per group. A second outgoing join, or a second incoming report, while a call is being set up or is active, fails with `callNotPermitted` and the message “A system call is already being set up.” Finish `leave()` before starting another.
 
@@ -37,7 +37,7 @@ JavaScript does not expose that phase. You observe `callState()`, the `join` pro
 
 Both are required. Either one alone rejects with `systemCallDisabled`.
 
-1. **Build flag.** Expo: `["react-native-daily-core", { "enableSystemCall": true }]`. This sets Info.plist `DailySystemCallEnabled`, adds the `voip` background mode, and on Android adds `MANAGE_OWN_CALLS`, `FOREGROUND_SERVICE_PHONE_CALL`, the `DailySystemCallEnabled` meta-data, and `TelecomCallService`. Vanilla projects set those by hand; the list is in [Installation](installation.md). Native code reads the flag and will not register with CallKit or Telecom without it.
+1. **Build flag.** Native code reads `DailySystemCallEnabled` and will not register with CallKit or Telecom without it. Expo sets it with `["react-native-daily-core", { "enableSystemCall": true }]`. A vanilla app sets the Info.plist boolean, adds `voip` to `UIBackgroundModes`, and adds the Android permission, meta-data, `TelecomCallService`, and `DailyTransactionalConnectionService` from [Installation](installation.md).
 
 2. **Client option.** `CallClient.create({ systemCall })` configures the provider and marks that JavaScript client as allowed to pass `systemCall` into `join`.
 
@@ -148,7 +148,7 @@ The function talks to the process-wide runtime (it does not need a `CallClient` 
 
 On Android, showing the call starts `TelecomCallService` and adds an incoming Telecom call. Answering emits `systemCallAnswered` with `{ handle }` (the TypeScript map currently types this payload as `{ callId: string }`; read `handle`). If `url` is set, the library also joins. If `url` is omitted, your foreground app is responsible for joining immediately inside `systemCallAnswered`. That path needs a live React native client and does not cover a killed iOS app. Prefer always sending `url`.
 
-`call.reportIncomingCall(...)` is a method on the class. The native runtime implements `displayIncomingCall`, not `reportIncomingCall`. Use `displayIncomingCall`.
+`call.reportIncomingCall(...)` calls the same native `displayIncomingCall` action. `displayIncomingCall` is the function to use from a push handler that does not have a client yet. Both show the system incoming-call UI.
 
 ### Cold start and adopting the client
 

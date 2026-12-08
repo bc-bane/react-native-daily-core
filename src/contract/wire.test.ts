@@ -1,4 +1,11 @@
-import {normalizeLeaveReason, normalizeParticipantId, parseDailyError, unwrapWire} from './wire';
+import {
+  canonicalNetworkStatus,
+  canonicalTranscriptionTimestamp,
+  normalizeLeaveReason,
+  normalizeParticipantId,
+  parseDailyError,
+  unwrapWire,
+} from './wire';
 
 describe('wire contract', () => {
   test('participant ids are lowercase', () => {
@@ -23,6 +30,18 @@ describe('wire contract', () => {
       data: {callState: 'left'},
     });
     expect(unwrapWire({callState: 'joined'}).rev).toBeNull();
+  });
+
+  test('caption timestamps and connection status use one shape', () => {
+    expect(canonicalTranscriptionTimestamp('2020-01-02T03:04:05Z')).toBe('2020-01-02T03:04:05.000Z');
+    expect(canonicalTranscriptionTimestamp('not-a-date')).toBe('not-a-date');
+    expect(canonicalNetworkStatus('signalling:connected')).toBe('signalling:connected');
+    expect(canonicalNetworkStatus('{"connection":"recvTransport","event":"interrupted"}')).toBe(
+      'recvTransport:interrupted',
+    );
+    expect(
+      canonicalNetworkStatus('NetworkConnectionStatusUpdate(connection=sendTransport, event=connected)'),
+    ).toBe('sendTransport:connected');
   });
 
   test('parseDailyError reads code and message', () => {

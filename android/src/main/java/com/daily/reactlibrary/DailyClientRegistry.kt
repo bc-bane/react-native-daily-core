@@ -208,7 +208,8 @@ internal object DailyClientRegistry {
 
   fun localPublishing(): Pair<Boolean, Boolean> {
     val client = clients[existingClientId()]?.client ?: return false to false
-    return client.publishing.camera.isPublishing to client.publishing.microphone.isPublishing
+    val publishing = client.publishing()
+    return publishing.camera.isPublishing to publishing.microphone.isPublishing
   }
 
   fun applyPublishing(camera: Boolean, microphone: Boolean) {
@@ -270,7 +271,7 @@ internal object DailyClientRegistry {
 
   fun cancelPendingScreenShare(clientId: Int?, reason: String = "CallClient was released") {
     val pending = DailyRuntime.pendingScreenShare ?: return
-    if (clientId != null && pending.clientId != clientId) {
+    if (!screenShareCancelApplies(pending.clientId, clientId)) {
       return
     }
     DailyRuntime.pendingScreenShare = null
@@ -280,21 +281,21 @@ internal object DailyClientRegistry {
 
   fun onScreenShareServiceStarted(ok: Boolean): Boolean {
     val pending = DailyRuntime.pendingScreenShare
-    if (!ok || pending == null) {
-      if (pending != null) {
+    when (decideScreenShareStart(ok, pending != null, pending?.captureIntent != null)) {
+      ScreenShareStartDecision.Absent -> return false
+      ScreenShareStartDecision.Failed, ScreenShareStartDecision.MissingCapture -> {
         DailyRuntime.pendingScreenShare = null
-        pending.callback(null, "Screen share foreground service failed to start")
+        pending?.callback(null, "Screen share foreground service failed to start")
+        return false
       }
-      return false
+      ScreenShareStartDecision.Start -> {
+        val current = pending ?: return false
+        val capture = current.captureIntent ?: return false
+        DailyRuntime.pendingScreenShare = null
+        startScreenShare(current.clientId, capture, current.callback)
+        return true
+      }
     }
-    DailyRuntime.pendingScreenShare = null
-    val capture = pending.captureIntent
-    if (capture == null) {
-      pending.callback(null, "Screen share foreground service failed to start")
-      return false
-    }
-    startScreenShare(pending.clientId, capture, pending.callback)
-    return true
   }
 
   fun scheduleRefreshAll() {
@@ -448,9 +449,10 @@ internal object DailyClientRegistry {
   }
 
   fun onBackgroundServiceFailed(message: String?) {
+    val failure = backgroundServiceFailure(message)
     main.post {
       clients.values.forEach {
-        it.publishError("backgroundServiceFailed", message ?: "Foreground service failed to start")
+        it.publishError(failure.code, failure.message)
       }
     }
   }
@@ -723,9 +725,16 @@ private class ClientBox(
   }
 
   private fun joinDaily(payload: JSONObject, callback: (String?, String?) -> Unit) {
+    val url = payload.optStringOrNull("url")
+    val failure = joinFailureReason(url)
+    if (url == null || failure != null) {
+      SystemCallCenter.reportFailed()
+      callback(null, wireError("daily", failure ?: "A room URL is required"))
+      return
+    }
     val token = payload.optStringOrNull("token")?.let { MeetingToken(it) }
     val settings = payload.optJSONObject("clientSettings")?.let { joinSettings(it) }
-    client.join(payload.getString("url"), token, settings, RequestListenerWithData { result ->
+    client.join(url, token, settings, RequestListenerWithData { result ->
       val error = result.error?.msg
       if (error != null) {
         SystemCallCenter.reportFailed()
@@ -896,9 +905,7 @@ private class ClientBox(
     json.put("activeSpeaker", activeSpeakerJson)
     json.put("networkStats", networkStatsJson)
     json.put("callConfiguration", client.callConfiguration()?.let { JSONObject(callConfigJson(it)) } ?: JSONObject.NULL)
-    json.put("localAudioLevel", 0)
-    json.put("remoteParticipantsAudioLevel", JSONObject())
-    return json.toString()
+    return withCommandSnapshotFields(json, subscriptionsJson(), subscriptionProfilesJson()).toString()
   }
 
   private fun emit(type: String, payload: JSONObject) {
@@ -981,7 +988,10 @@ private class ClientBox(
   }
 
   override fun onNetworkConnectionStatusUpdated(status: NetworkConnectionStatusUpdate) {
-    emit("networkConnectionStatusUpdated", JSONObject().put("status", status.toString()))
+    emit(
+      "networkConnectionStatusUpdated",
+      JSONObject().put("status", connectionStatusText(status.connection.name, status.event.name)),
+    )
   }
 
   override fun onLocalAudioLevel(audioLevel: Float) {
@@ -997,6 +1007,16 @@ private class ClientBox(
   }
 
   override fun onSubscriptionsUpdated(subscriptions: Map<ParticipantId, SubscriptionSettings>) {
+    emit("subscriptionsUpdated", subscriptionsJson(subscriptions))
+  }
+
+  override fun onSubscriptionProfilesUpdated(subscriptionProfiles: Map<SubscriptionProfile, SubscriptionProfileSettings>) {
+    emit("subscriptionProfilesUpdated", subscriptionProfilesJson(subscriptionProfiles))
+  }
+
+  private fun subscriptionsJson(
+    subscriptions: Map<ParticipantId, SubscriptionSettings> = client.subscriptions(),
+  ): JSONObject {
     val json = JSONObject()
     subscriptions.forEach { (id, settings) ->
       json.put(
@@ -1006,15 +1026,17 @@ private class ClientBox(
           .put("media", subscriptionMediaJson(settings.media)),
       )
     }
-    emit("subscriptionsUpdated", json)
+    return json
   }
 
-  override fun onSubscriptionProfilesUpdated(subscriptionProfiles: Map<SubscriptionProfile, SubscriptionProfileSettings>) {
+  private fun subscriptionProfilesJson(
+    subscriptionProfiles: Map<SubscriptionProfile, SubscriptionProfileSettings> = client.subscriptionProfiles(),
+  ): JSONObject {
     val json = JSONObject()
     subscriptionProfiles.forEach { (profile, settings) ->
       json.put(profile.id ?: "base", subscriptionMediaJson(settings))
     }
-    emit("subscriptionProfilesUpdated", json)
+    return json
   }
 
   override fun onRecordingStarted(status: RecordingStatus) {

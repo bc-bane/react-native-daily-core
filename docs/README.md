@@ -6,7 +6,7 @@
 | --- | --- |
 | [Compared with react-native-daily-js](compared-to-react-native-daily-js.md) | Deciding between this package and `@daily-co/react-native-daily-js` |
 | [Concepts](concepts.md) | Learning the model shared with daily-client-ios, daily-client-android, and daily-flutter |
-| [Installation](installation.md) | Adding the package, permissions, screen share, or the system-call build flag |
+| [Installation](installation.md) | Installing in a vanilla React Native app or an Expo development build, including screen share and system calls |
 | [Building a call](building-a-call.md) | Writing the lobby and the in-call screen |
 | [Participants and video](participants-and-video.md) | Rendering tiles, placeholders, and screen video |
 | [Media](media.md) | Muting, choosing a codec or bitrate, publishing a custom source, flipping the camera, picking a speaker, drawing a level meter |
@@ -19,4 +19,4 @@
 | [Reference](reference.md) | Looking up a signature |
 | [Native API](native-api.md) | Checking whether a Daily feature exists in this package |
 
-[MIGRATION.md](../MIGRATION.md) maps `@daily-co/react-native-daily-js` onto this API. The `example/` app is the manual test client and uses system calls, screen share, chat, and cloud controls together.
+[MIGRATION.md](../MIGRATION.md) maps `@daily-co/react-native-daily-js` onto this API. The Cursor skill that applies that map is [`.cursor/skills/migrate-from-daily-js/SKILL.md`](../.cursor/skills/migrate-from-daily-js/SKILL.md). Copy it into the app you are migrating. The `example/` app is the manual test client and uses system calls, screen share, chat, and cloud controls together.

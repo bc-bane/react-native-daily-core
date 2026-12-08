@@ -2,6 +2,21 @@
 
 The guides under [docs/](docs/README.md) explain how the destination API is meant to be used. [Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the reason to switch, including the pros and cons. This file is the method-by-method map from the daily-js wrapper. [System calls](docs/system-calls.md) have no equivalent in `@daily-co/react-native-daily-js`.
 
+Cursor applies the migration skill when it is in the project being edited, at [`.cursor/skills/migrate-from-daily-js/SKILL.md`](.cursor/skills/migrate-from-daily-js/SKILL.md). This repository tracks that folder. Copy it into the app you are migrating so the agent follows it while rewriting call sites:
+
+```bash
+mkdir -p .cursor/skills
+cp -R node_modules/react-native-daily-core/.cursor/skills/migrate-from-daily-js .cursor/skills/
+```
+
+From a checkout of this repository, the source is `.cursor/skills/migrate-from-daily-js/`. Commit the copy. If the app ignores all of `.cursor/`, keep the skill with:
+
+```gitignore
+.cursor/*
+!.cursor/skills/
+!.cursor/skills/**
+```
+
 `react-native-daily-core` is a separate package. It is not a new version of [`@daily-co/react-native-daily-js`](https://github.com/daily-co/react-native-daily-js). That library stays Daily's React Native client and continues to wrap `daily-js`. This one implements `CallClient` on the Daily iOS and Android SDKs.
 
 This package requires React Native 0.82 or newer. React Native 0.82 is New Architecture only, and there is no legacy bridge. Web apps stay on `daily-js`. React Native code that used to share a `DailyCall` with web has to call `CallClient` instead.
@@ -61,24 +76,11 @@ React Native 0.82 and newer have no legacy architecture switch.
 
 `CallClient` and `VideoView` are implemented with [Nitro Modules](https://nitro.margelo.com/). JavaScript uses JSI HybridObjects and a Nitro HybridView. `react-native-nitro-modules` is a dependency of this package. You do **not** need `expo-modules-core` or `npx install-expo-modules` for this library.
 
-**Vanilla React Native.**
+Install steps for both kinds of app are in [Installation](docs/installation.md). This package does not run in Expo Go.
 
-```bash
-npm install react-native-daily-core
-cd ios && pod install
-```
+**Vanilla React Native.** `npm install`, then `pod install`, then a native rebuild. Set the Podfile platform to 16.4, the usage strings, and `UIBackgroundModes` = `audio`. Android needs `minSdk` 24 and Kotlin 2.2 or newer. iOS screen share is `npx react-native-daily-core setup-ios-screen-share`. Add `voip` and the Android phone-call services only when you enable system calls. The library manifest already merges the camera, microphone, and media-projection entries.
 
-Rebuild both apps. The config plugin is optional and only applies to Expo prebuild. In a vanilla app, set `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, and `UIBackgroundModes` = `audio` yourself. Add `voip` only if you enable the system-call integration. The Android library manifest merges the camera, microphone, and media-projection permissions. It does not add a phone-call service unless the plugin flag is on.
-
-**Expo app.** Add the config plugin in `app.json` (or `app.config.js`):
-
-```json
-{
-  "plugins": ["react-native-daily-core"]
-}
-```
-
-Then prebuild or run `npx expo run:ios` / `npx expo run:android`. The plugin writes the usage strings and Android permissions.
+**Expo app.** Remove `@daily-co/config-plugin-rn-daily-js`. Add the `react-native-daily-core` config plugin, then `npx expo run:ios` / `npx expo run:android` or an EAS build. With no options the plugin writes the usage strings, the `audio` background mode, and `DailySystemCallEnabled` = false. `enableScreenShare` adds the iOS broadcast extension. `enableSystemCall` adds `voip`, `DailySystemCallEnabled`, `MANAGE_OWN_CALLS`, `FOREGROUND_SERVICE_PHONE_CALL`, `TelecomCallService`, and `DailyTransactionalConnectionService`. Do not also run `setup-ios-screen-share`. The next prebuild would regenerate the extension from the plugin.
 
 ### Monorepo / local package install
 
@@ -92,7 +94,7 @@ Add the library path to Metro **`watchFolders`** when it lives outside the app r
 
 ### Expo config plugin (managed / prebuild)
 
-`@daily-co/config-plugin-rn-daily-js` configured the WebRTC stack and the old screen-share extension. Do not use it with this package. The config plugin shipped here is `app.plugin.js`. It adds the camera and microphone usage strings and the iOS `audio` background mode. `enableScreenShare` adds the broadcast upload extension. `enableSystemCall` is the only option that adds `voip`, `MANAGE_OWN_CALLS`, and the Telecom foreground service.
+`@daily-co/config-plugin-rn-daily-js` configured the WebRTC stack and the old screen-share extension. Do not use it with this package. The config plugin shipped here is `app.plugin.js`. What each option writes is in [Installation](docs/installation.md).
 
 ## What you import
 

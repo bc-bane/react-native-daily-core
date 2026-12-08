@@ -50,6 +50,43 @@ export function unwrapWire(payload: unknown): WireEnvelope {
   return {rev, data};
 }
 
+/** ISO-8601 UTC with milliseconds, so iOS and Android caption times match. */
+export function canonicalTranscriptionTimestamp(raw: string): string {
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) {
+    return raw;
+  }
+  return new Date(parsed).toISOString();
+}
+
+/**
+ * `connection:event`, matching the Android enum names (`signalling:connected`).
+ * Also accepts a JSON object string and the Kotlin data-class toString.
+ */
+export function canonicalNetworkStatus(status: string): string {
+  const trimmed = status.trim();
+  const pair = /^([A-Za-z][A-Za-z0-9]*):([A-Za-z][A-Za-z0-9]*)$/.exec(trimmed);
+  if (pair) {
+    return `${pair[1]}:${pair[2]}`;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as {connection?: unknown; event?: unknown};
+    if (typeof parsed.connection === 'string' && typeof parsed.event === 'string') {
+      return `${parsed.connection}:${parsed.event}`;
+    }
+  } catch {
+    // Fall through to the Kotlin toString form.
+  }
+  const named =
+    /connection\s*[=:]\s*"?([A-Za-z][A-Za-z0-9]*)"?[\s\S]*event\s*[=:]\s*"?([A-Za-z][A-Za-z0-9]*)"?/i.exec(
+      trimmed,
+    );
+  if (named) {
+    return `${named[1]}:${named[2]}`;
+  }
+  return trimmed;
+}
+
 export function parseDailyError(raw: string): {code: string; message: string} {
   try {
     const parsed = JSON.parse(raw) as {code?: unknown; message?: unknown};

@@ -23,12 +23,16 @@
     "app.plugin.js",
     "scripts",
     "docs",
+    ".cursor/skills",
     "MIGRATION.md",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
     "test": "jest && node --test scripts/ios-screen-share.test.js",
+    "test:native": "sh scripts/test-native.sh",
+    "test:native:ios": "sh scripts/test-native-ios.sh",
+    "test:native:android": "sh scripts/test-native-android.sh",
     "build": "rm -rf dist/ && tsc",
     "prepare": "npm run build",
     "nitrogen": "nitrogen",
