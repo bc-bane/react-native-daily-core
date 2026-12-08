@@ -8,6 +8,7 @@ import type {
   Participant,
   Participants,
   PublishingSettings,
+  VideoSendSettings,
   SubscriptionsByParticipant,
 } from './types';
 
@@ -25,10 +26,16 @@ const emptyInputs: InputSettings = {
   microphone: {isEnabled: false},
   screenVideo: {isEnabled: false},
 };
+const emptySendSettings: VideoSendSettings = {
+  allowAdaptiveLayers: true,
+  preferredCodec: 'vp8',
+  startBitrate: 1_000_000,
+  adaptiveLayerMaxBitrate: null,
+};
 const emptyPublishing: PublishingSettings = {
-  camera: {isPublishing: false},
+  camera: {isPublishing: false, sendSettings: emptySendSettings},
   microphone: {isPublishing: false},
-  screenVideo: {isPublishing: false},
+  screenVideo: {isPublishing: false, sendSettings: emptySendSettings},
 };
 const emptyDevices: AvailableDevices = {camera: [], microphone: [], speaker: [], audio: []};
 

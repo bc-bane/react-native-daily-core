@@ -33,17 +33,28 @@ import co.daily.model.streaming.StreamingStartMode
 import co.daily.model.transcription.StartTranscriptionProperties
 import co.daily.model.transcription.TranscriptionMessageData
 import co.daily.model.transcription.TranscriptionStatus
+import co.daily.settings.BitRate
 import co.daily.settings.CameraInputSettingsUpdate
+import co.daily.settings.CameraPublishingSettingsUpdate
 import co.daily.settings.ClientSettingsUpdate
+import co.daily.settings.CodecNameUpdate
+import co.daily.settings.ConnectionSettings
 import co.daily.settings.Disable
 import co.daily.settings.Enable
 import co.daily.settings.FacingModeUpdate
+import co.daily.settings.FromDefaults
 import co.daily.settings.InputSettings
 import co.daily.settings.InputSettingsUpdate
 import co.daily.settings.MicrophoneInputSettingsUpdate
-import co.daily.settings.ScreenVideoInputSettingsUpdate
-import co.daily.settings.VideoMediaTrackSettingsUpdate
+import co.daily.settings.MicrophonePublishingSettingsUpdate
 import co.daily.settings.PublishingSettings
+import co.daily.settings.PublishingSettingsUpdate
+import co.daily.settings.ScreenVideoInputSettingsUpdate
+import co.daily.settings.ScreenVideoPublishingSettingsUpdate
+import co.daily.settings.StateBoolean
+import co.daily.settings.VideoMediaTrackSettingsUpdate
+import co.daily.settings.VideoSendSettings
+import co.daily.settings.VideoSendSettingsUpdate
 import co.daily.settings.subscription.MediaSubscriptionSettings
 import co.daily.settings.subscription.SubscriptionProfile
 import co.daily.settings.subscription.SubscriptionProfileSettings
@@ -388,6 +399,7 @@ private class ClientBox(
         camera = payload.optBooleanOrNull("camera"),
         microphone = payload.optBooleanOrNull("microphone"),
       ) { finish(it.error?.msg, callback) { snapshot() } }
+      "updatePublishing" -> updatePublishing(payload, callback)
       "setCameraTorch" -> client.setCameraTorch(payload.getBoolean("enabled")) { finish(it.error?.msg, callback) }
       "setCameraZoom" -> client.setCameraZoom(payload.getDouble("ratio")) { finish(it.error?.msg, callback) }
       "setAudioDevice" -> {
@@ -459,6 +471,33 @@ private class ClientBox(
     client.startScreenShare(intent) { finish(it.error?.msg, callback) }
   }
 
+  private fun updatePublishing(payload: JSONObject, callback: (String?, String?) -> Unit) {
+    val camera = payload.optJSONObject("camera")?.let { videoPublishingUpdate(it) }
+    if (camera?.error != null) {
+      callback(null, camera.error)
+      return
+    }
+    val screen = payload.optJSONObject("screenVideo")?.let { videoPublishingUpdate(it) }
+    if (screen?.error != null) {
+      callback(null, screen.error)
+      return
+    }
+    val microphone = payload.optJSONObject("microphone")
+      ?.takeIf { it.has("isPublishing") && !it.isNull("isPublishing") }
+      ?.let {
+        MicrophonePublishingSettingsUpdate(isPublishing = StateBoolean.from(it.getBoolean("isPublishing")))
+      }
+    client.updatePublishing(
+      PublishingSettingsUpdate(
+        camera = camera?.value,
+        microphone = microphone,
+        screenVideo = screen?.value?.let {
+          ScreenVideoPublishingSettingsUpdate(isPublishing = it.isPublishing, sendSettings = it.sendSettings)
+        },
+      ),
+    ) { finish(it.error?.msg, callback) { snapshot() } }
+  }
+
   private fun updateInputs(payload: JSONObject, callback: (String?, String?) -> Unit) {
     val camera = payload.optJSONObject("camera")?.let { cameraUpdate(it) }
     val microphone = payload.optJSONObject("microphone")?.takeIf { it.has("isEnabled") }?.let {
@@ -514,13 +553,7 @@ private class ClientBox(
 
   private fun joinDaily(payload: JSONObject, callback: (String?, String?) -> Unit) {
     val token = payload.optStringOrNull("token")?.let { MeetingToken(it) }
-    val settingsJson = payload.optJSONObject("clientSettings")
-    val settings = settingsJson?.let {
-      val inputs = InputSettingsUpdate.Builder()
-      if (it.has("camera")) inputs.withCamera(it.getBoolean("camera"))
-      if (it.has("microphone")) inputs.withMicrophone(it.getBoolean("microphone"))
-      ClientSettingsUpdate(inputSettings = inputs.build())
-    }
+    val settings = payload.optJSONObject("clientSettings")?.let { joinSettings(it) }
     client.join(payload.getString("url"), token, settings, RequestListenerWithData { result ->
       val error = result.error?.msg
       if (error != null) {
@@ -1003,9 +1036,106 @@ private fun inputsJson(inputs: InputSettings) = JSONObject()
   .put("screenVideo", JSONObject().put("isEnabled", inputs.screenVideo.isEnabled))
 
 private fun publishingJson(publishing: PublishingSettings) = JSONObject()
-  .put("camera", JSONObject().put("isPublishing", publishing.camera.isPublishing))
+  .put("camera", JSONObject()
+    .put("isPublishing", publishing.camera.isPublishing)
+    .put("sendSettings", videoSendJson(publishing.camera.sendSettings)))
   .put("microphone", JSONObject().put("isPublishing", publishing.microphone.isPublishing))
-  .put("screenVideo", JSONObject().put("isPublishing", publishing.screenVideo.isPublishing))
+  .put("screenVideo", JSONObject()
+    .put("isPublishing", publishing.screenVideo.isPublishing)
+    .put("sendSettings", videoSendJson(publishing.screenVideo.sendSettings)))
+
+private fun videoSendJson(settings: VideoSendSettings) = JSONObject()
+  .put("allowAdaptiveLayers", settings.allowAdaptiveLayers)
+  .put("preferredCodec", settings.preferredCodec.name)
+  .put("startBitrate", settings.startBitrate)
+  .put("adaptiveLayerMaxBitrate", settings.adaptiveLayerMaxBitrate ?: JSONObject.NULL)
+
+private fun joinSettings(json: JSONObject): ClientSettingsUpdate {
+  val bitrate = json.optJSONObject("connection")
+    ?.takeIf { it.has("initialReceiveBitrate") && !it.isNull("initialReceiveBitrate") }
+    ?.getLong("initialReceiveBitrate")
+  val hasInputs = json.has("camera") || json.has("microphone")
+  val inputs = if (hasInputs || bitrate == null) {
+    val builder = InputSettingsUpdate.Builder()
+    if (json.has("camera")) builder.withCamera(json.getBoolean("camera"))
+    if (json.has("microphone")) builder.withMicrophone(json.getBoolean("microphone"))
+    builder.build()
+  } else {
+    null
+  }
+  return ClientSettingsUpdate(
+    inputSettings = inputs,
+    connectionSettings = bitrate?.let { ConnectionSettings(initialReceiveBitrate = it) },
+  )
+}
+
+private class BuiltVideoPublishing(
+  val value: CameraPublishingSettingsUpdate?,
+  val error: String?,
+)
+
+private fun videoPublishingUpdate(json: JSONObject): BuiltVideoPublishing {
+  val send = json.optJSONObject("sendSettings")?.let { videoSendUpdate(it) }
+  if (send?.error != null) return BuiltVideoPublishing(null, send.error)
+  val isPublishing = if (json.has("isPublishing") && !json.isNull("isPublishing")) {
+    StateBoolean.from<StateBoolean>(json.getBoolean("isPublishing"))
+  } else {
+    null
+  }
+  return BuiltVideoPublishing(
+    CameraPublishingSettingsUpdate(isPublishing = isPublishing, sendSettings = send?.value),
+    null,
+  )
+}
+
+private class BuiltVideoSend(
+  val value: VideoSendSettingsUpdate?,
+  val error: String?,
+)
+
+private fun videoSendUpdate(json: JSONObject): BuiltVideoSend {
+  val builder = VideoSendSettingsUpdate.Builder()
+  if (json.has("preferredCodec")) {
+    if (json.isNull("preferredCodec")) {
+      builder.withPreferredCodec(FromDefaults<CodecNameUpdate>())
+    } else {
+      val name = json.getString("preferredCodec")
+      val codec = when (name) {
+        "vp8" -> CodecNameUpdate.vp8
+        "vp9" -> CodecNameUpdate.vp9
+        "h264" -> CodecNameUpdate.h264
+        "h265" -> return BuiltVideoSend(
+          null,
+          wireError("unsupportedCodec", "h265 is an iOS codec. Android accepts vp8, vp9, and h264."),
+        )
+        else -> return BuiltVideoSend(null, wireError("unsupportedCodec", "Unknown video codec $name"))
+      }
+      builder.withPreferredCodec(codec)
+    }
+  }
+  if (json.has("allowAdaptiveLayers") && !json.isNull("allowAdaptiveLayers")) {
+    builder.withAllowAdaptiveLayers(StateBoolean.from<StateBoolean>(json.getBoolean("allowAdaptiveLayers")))
+  }
+  if (json.has("startBitrate") && !json.isNull("startBitrate")) {
+    val bits = json.getLong("startBitrate")
+    if (bits < 0 || bits > Int.MAX_VALUE) {
+      return BuiltVideoSend(null, wireError("daily", "startBitrate is outside the range Android accepts"))
+    }
+    builder.withStartBitrate(BitRate(bitRate = bits.toInt()))
+  }
+  if (json.has("adaptiveLayerMaxBitrate")) {
+    if (json.isNull("adaptiveLayerMaxBitrate")) {
+      builder.withAdaptiveLayerMaxBitrate(FromDefaults<BitRate>())
+    } else {
+      val bits = json.getLong("adaptiveLayerMaxBitrate")
+      if (bits < 0 || bits > Int.MAX_VALUE) {
+        return BuiltVideoSend(null, wireError("daily", "adaptiveLayerMaxBitrate is outside the range Android accepts"))
+      }
+      builder.withAdaptiveLayerMaxBitrate(BitRate(bitRate = bits.toInt()))
+    }
+  }
+  return BuiltVideoSend(builder.build(), null)
+}
 
 private fun devicesJson(devices: AvailableDevices): JSONObject {
   fun list(items: List<MediaDeviceInfo>): JSONArray {

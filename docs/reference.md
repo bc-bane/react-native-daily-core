@@ -56,7 +56,11 @@ interface SystemCallConfig {
 interface JoinOptions {
   url: string;
   token?: string;
-  clientSettings?: {camera?: boolean; microphone?: boolean};
+  clientSettings?: {
+    camera?: boolean;
+    microphone?: boolean;
+    connection?: {initialReceiveBitrate?: number};
+  };
   systemCall?: {
     handle: string;
     handleType?: 'generic' | 'phoneNumber';
@@ -97,6 +101,7 @@ await call.setUserName('Ada');
 | `setInputsEnabled` | `{ camera?: boolean; microphone?: boolean }` |
 | `updateInputs` | `{ camera?: { isEnabled?, facingMode? }, microphone?: { isEnabled? }, screenVideo?: { isEnabled? } }` |
 | `setIsPublishing` | `{ camera?: boolean; microphone?: boolean }` |
+| `updatePublishing` | `{ camera?: { isPublishing?, sendSettings? }, microphone?: { isPublishing? }, screenVideo?: { isPublishing?, sendSettings? } }` |
 | `setCameraTorch` | `enabled: boolean` |
 | `setCameraZoom` | `ratio: number` |
 | `setAudioDevice` | `deviceId: string` |
@@ -104,6 +109,10 @@ await call.setUserName('Ada');
 | `setIceConfig` | `{ iceServers: { urls, username?, credential? }[] } \| null` |
 
 `facingMode` is `user` or `environment`.
+
+`sendSettings` is `{ allowAdaptiveLayers?, preferredCodec?, startBitrate?, adaptiveLayerMaxBitrate? }`. `preferredCodec` is `vp8`, `vp9`, `h264`, or `h265`. `h265` is iOS. `null` on `preferredCodec` or `adaptiveLayerMaxBitrate` clears that field. `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` report `allowAdaptiveLayers`, `preferredCodec`, `startBitrate`, and `adaptiveLayerMaxBitrate`.
+
+`clientSettings.connection.initialReceiveBitrate` is bits per second, from 30000 to 4294967295.
 
 | Getter | Event |
 | --- | --- |

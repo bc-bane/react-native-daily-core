@@ -62,14 +62,52 @@ export interface InputSettings {
   screenVideo: MediaEnabledState;
 }
 
-export interface PublishingTrackState {
+export type VideoCodec = 'vp8' | 'vp9' | 'h264' | 'h265';
+
+export interface VideoSendSettings {
+  allowAdaptiveLayers: boolean;
+  preferredCodec: VideoCodec;
+  startBitrate: number;
+  adaptiveLayerMaxBitrate: number | null;
+}
+
+export interface VideoSendSettingsUpdate {
+  allowAdaptiveLayers?: boolean;
+  /** `null` clears a codec chosen earlier. */
+  preferredCodec?: VideoCodec | null;
+  startBitrate?: number;
+  /** `null` removes a cap set earlier. A cap never goes below 200000. */
+  adaptiveLayerMaxBitrate?: number | null;
+}
+
+export interface VideoPublishingState {
+  isPublishing: boolean;
+  sendSettings: VideoSendSettings;
+}
+
+export interface MicrophonePublishingState {
   isPublishing: boolean;
 }
 
 export interface PublishingSettings {
-  camera: PublishingTrackState;
-  microphone: PublishingTrackState;
-  screenVideo: PublishingTrackState;
+  camera: VideoPublishingState;
+  microphone: MicrophonePublishingState;
+  screenVideo: VideoPublishingState;
+}
+
+export interface VideoPublishingUpdate {
+  isPublishing?: boolean;
+  sendSettings?: VideoSendSettingsUpdate;
+}
+
+export interface PublishingSettingsUpdate {
+  camera?: VideoPublishingUpdate;
+  microphone?: {isPublishing?: boolean};
+  screenVideo?: VideoPublishingUpdate;
+}
+
+export interface ConnectionSettings {
+  initialReceiveBitrate?: number;
 }
 
 export interface MediaDeviceInfo {
@@ -95,6 +133,7 @@ export interface NetworkStats {
 export interface ClientSettingsUpdate {
   camera?: boolean;
   microphone?: boolean;
+  connection?: ConnectionSettings;
 }
 
 export type CameraFacingMode = 'user' | 'environment';

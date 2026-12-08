@@ -110,7 +110,7 @@ repositories {
 
 dependencies {
   implementation "com.facebook.react:react-android"
-  implementation "co.daily:client:0.40.0"
+  implementation "co.daily:client:0.42.0"
   implementation "androidx.core:core:1.15.0"
   implementation "androidx.core:core-telecom:1.0.0"
   implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1"

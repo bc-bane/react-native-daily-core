@@ -25,8 +25,8 @@ Pod::Spec.new do |s|
   }
 
   s.dependency "React-Core"
-  s.dependency "Daily", "0.40.0"
-  s.dependency "DailySystemBroadcast", "0.40.0"
+  s.dependency "Daily", "0.42.0"
+  s.dependency "DailySystemBroadcast", "0.42.0"
 
   load "nitrogen/generated/ios/ReactNativeDailyCore+autolinking.rb"
   add_nitrogen_files(s)

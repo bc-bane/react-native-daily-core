@@ -129,11 +129,29 @@ describe('CallClient cache', () => {
     expect(call.inputs().camera.isEnabled).toBe(true);
 
     emit(call.id, 'publishingUpdated', {
-      camera: {isPublishing: true},
+      camera: {
+        isPublishing: true,
+        sendSettings: {
+          allowAdaptiveLayers: true,
+          preferredCodec: 'h265',
+          startBitrate: 800000,
+          adaptiveLayerMaxBitrate: 1200000,
+        },
+      },
       microphone: {isPublishing: false},
-      screenVideo: {isPublishing: false},
+      screenVideo: {
+        isPublishing: false,
+        sendSettings: {
+          allowAdaptiveLayers: true,
+          preferredCodec: 'vp8',
+          startBitrate: 1000000,
+          adaptiveLayerMaxBitrate: null,
+        },
+      },
     });
     expect(call.publishing().camera.isPublishing).toBe(true);
+    expect(call.publishing().camera.sendSettings.preferredCodec).toBe('h265');
+    expect(call.publishing().camera.sendSettings.adaptiveLayerMaxBitrate).toBe(1200000);
 
     emit(call.id, 'subscriptionsUpdated', {
       remote: {
@@ -339,5 +357,57 @@ describe('CallClient cache', () => {
     });
     const call = await createCall();
     await expect(call.startScreenShare()).rejects.toMatchObject({code: 'screenShareDenied'});
+  });
+
+  test('updatePublishing forwards send settings and join forwards the receive bitrate', async () => {
+    const call = await createCall();
+    await call.updatePublishing({
+      camera: {
+        sendSettings: {
+          preferredCodec: 'h265',
+          allowAdaptiveLayers: true,
+          startBitrate: 800000,
+          adaptiveLayerMaxBitrate: null,
+        },
+      },
+      microphone: {isPublishing: true},
+    });
+    await call.join({
+      url: 'https://example.daily.co/room',
+      clientSettings: {
+        camera: true,
+        connection: {initialReceiveBitrate: 500000},
+      },
+    });
+
+    const payloads = native.perform.mock.calls.map(callArgs => ({
+      action: callArgs[1],
+      body: JSON.parse(String(callArgs[2])),
+    }));
+    expect(payloads).toContainEqual({
+      action: 'updatePublishing',
+      body: {
+        camera: {
+          sendSettings: {
+            preferredCodec: 'h265',
+            allowAdaptiveLayers: true,
+            startBitrate: 800000,
+            adaptiveLayerMaxBitrate: null,
+          },
+        },
+        microphone: {isPublishing: true},
+      },
+    });
+    expect(payloads).toContainEqual(
+      expect.objectContaining({
+        action: 'join',
+        body: expect.objectContaining({
+          clientSettings: {
+            camera: true,
+            connection: {initialReceiveBitrate: 500000},
+          },
+        }),
+      }),
+    );
   });
 });

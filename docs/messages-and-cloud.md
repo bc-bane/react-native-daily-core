@@ -133,7 +133,7 @@ Every field on the settings object is optional. Omit the object to start with th
 
 `transcriptionMessage` is one utterance: `participantId`, `text`, and `timestamp`. Replace the caption label with the latest line, or append if you are building a transcript. The client does not accumulate lines.
 
-`updateTranscription` is not on the 0.40.0 mobile SDKs. Stop and start again to change language or model.
+`updateTranscription` is not on the 0.42.0 mobile SDKs. Stop and start again to change language or model.
 
 `transcriptionStarted` arrives as an object the SDK filled in. Treat it as “transcription is on” and read the fields you care about if they are present. `stoppedByError` on stop is the bit that distinguishes a user stop from a failure.
 

@@ -8,7 +8,7 @@ const TARGET_NAME = 'DailyScreenCaptureExtension';
 const podspecPath = path.join(__dirname, '..', 'react-native-daily-core.podspec');
 const podspecContents = fs.readFileSync(podspecPath, 'utf8');
 const broadcastPodMatch = podspecContents.match(/DailySystemBroadcast",\s*"([^"]+)"/);
-const BROADCAST_POD_VERSION = broadcastPodMatch ? broadcastPodMatch[1] : '0.40.0';
+const BROADCAST_POD_VERSION = broadcastPodMatch ? broadcastPodMatch[1] : '0.42.0';
 
 function screenShareIdentity(bundleId, options = {}) {
   if (!bundleId) {

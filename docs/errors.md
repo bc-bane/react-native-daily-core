@@ -27,6 +27,7 @@ Show `message` to the user when it describes something they can fix (permission,
 | `screenShareDenied` | Android media-projection consent was denied. | Leave the share button idle. Ask again on the next tap. |
 | `screenShareCanceled` | The iOS broadcast picker was dismissed. Also emitted as `screenShareCanceled`. | Leave the share button idle. |
 | `screenShareFailed` | The iOS extension is not configured, or the picker had no window. | Check [Screen share](screen-share.md) setup. |
+| `unsupportedCodec` | `updatePublishing` was given a codec this platform does not publish. `h265` is the iOS case; Android accepts `vp8`, `vp9`, and `h264`. | Pick a codec that platform lists, or branch on `Platform.OS`. |
 | `daily` | The Daily SDK returned an error that this package wrapped. | Read `message`. Typical causes are an invalid room URL, a rejected token, or a device the SDK cannot open. |
 | `unknown` | The bridge rejected with a plain string. | Read `message`. Unsupported actions surface here. |
 

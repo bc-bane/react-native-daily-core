@@ -385,6 +385,8 @@ private final class CallBox: NSObject, CallClientDelegate {
       updateInputs(payload, completion)
     case "setIsPublishing":
       setPublishing(payload, completion)
+    case "updatePublishing":
+      updatePublishing(payload, completion)
     case "setCameraTorch":
       client.setCameraTorch((payload["enabled"] as? Bool) ?? false) { result in self.finish(result, completion) }
     case "setCameraZoom":
@@ -498,17 +500,8 @@ private final class CallBox: NSObject, CallClientDelegate {
         }
       }
     }
-    if let inputs = payload["clientSettings"] as? [String: Any] {
-      var settings = ClientSettingsUpdate()
-      var update = InputSettingsUpdate()
-      if let camera = inputs["camera"] as? Bool {
-        update.camera = .set(.enabled(camera))
-      }
-      if let microphone = inputs["microphone"] as? Bool {
-        update.microphone = .set(.enabled(microphone))
-      }
-      settings.inputs = .set(update)
-      client.join(url: url, token: token, settings: settings, completion: finish)
+    if let clientSettings = payload["clientSettings"] as? [String: Any] {
+      client.join(url: url, token: token, settings: joinSettings(clientSettings), completion: finish)
     } else {
       client.join(url: url, token: token, completion: finish)
     }
@@ -645,6 +638,17 @@ private final class CallBox: NSObject, CallClientDelegate {
     if let camera = payload["camera"] as? Bool { values[.camera] = camera }
     if let microphone = payload["microphone"] as? Bool { values[.microphone] = microphone }
     client.setIsPublishing(values) { result in self.finish(result, completion) { self.snapshot() } }
+  }
+
+  private func updatePublishing(_ payload: [String: Any], _ completion: @escaping Completion) {
+    switch publishingUpdate(payload) {
+    case .failure(let message):
+      completion(nil, message)
+    case .success(let publishing):
+      client.updatePublishing(.set(publishing)) { result in
+        self.finish(result.map { _ in () }, completion) { self.snapshot() }
+      }
+    }
   }
 
   private func setAudioDevice(_ payload: [String: Any], _ completion: @escaping Completion) {
@@ -1302,10 +1306,110 @@ private func inputsJson(_ inputs: InputSettings) -> [String: Any] {
 
 private func publishingJson(_ publishing: PublishingSettings) -> [String: Any] {
   [
-    "camera": ["isPublishing": publishing.camera.isPublishing],
+    "camera": [
+      "isPublishing": publishing.camera.isPublishing,
+      "sendSettings": videoSendJson(publishing.camera.sendSettings),
+    ],
     "microphone": ["isPublishing": publishing.microphone.isPublishing],
-    "screenVideo": ["isPublishing": publishing.screenVideo.isPublishing],
+    "screenVideo": [
+      "isPublishing": publishing.screenVideo.isPublishing,
+      "sendSettings": videoSendJson(publishing.screenVideo.sendSettings),
+    ],
   ]
+}
+
+private func videoSendJson(_ settings: VideoSendSettings) -> [String: Any] {
+  [
+    "allowAdaptiveLayers": settings.allowAdaptiveLayers,
+    "preferredCodec": settings.preferredCodec.rawValue,
+    "startBitrate": NSNumber(value: settings.startBitrate),
+    "adaptiveLayerMaxBitrate": settings.adaptiveLayerMaxBitrate.map { NSNumber(value: $0) } ?? NSNull(),
+  ]
+}
+
+private func joinSettings(_ clientSettings: [String: Any]) -> ClientSettingsUpdate {
+  var settings = ClientSettingsUpdate()
+  let connection = clientSettings["connection"] as? [String: Any]
+  let bitrate = connection?["initialReceiveBitrate"] as? NSNumber
+  let hasInputs = clientSettings["camera"] != nil || clientSettings["microphone"] != nil
+  if hasInputs || bitrate == nil {
+    var update = InputSettingsUpdate()
+    if let camera = clientSettings["camera"] as? Bool {
+      update.camera = .set(.enabled(camera))
+    }
+    if let microphone = clientSettings["microphone"] as? Bool {
+      update.microphone = .set(.enabled(microphone))
+    }
+    settings.inputs = .set(update)
+  }
+  if let bitrate {
+    settings.connection = ConnectionSettings(initialReceiveBitrate: Int(truncating: bitrate))
+  }
+  return settings
+}
+
+private func publishingUpdate(_ payload: [String: Any]) -> Result<PublishingSettingsUpdate, String> {
+  var publishing = PublishingSettingsUpdate()
+  if let camera = payload["camera"] as? [String: Any] {
+    switch videoPublishingUpdate(camera) {
+    case .success(let update): publishing.camera = .set(update)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  if let microphone = payload["microphone"] as? [String: Any], let enabled = microphone["isPublishing"] as? Bool {
+    publishing.microphone = .set(MicrophonePublishingSettingsUpdate(isPublishing: .set(enabled)))
+  }
+  if let screen = payload["screenVideo"] as? [String: Any] {
+    switch videoPublishingUpdate(screen) {
+    case .success(let update): publishing.screenVideo = .set(update)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  return .success(publishing)
+}
+
+private func videoPublishingUpdate(_ payload: [String: Any]) -> Result<CameraPublishingSettingsUpdate, String> {
+  var update = CameraPublishingSettingsUpdate()
+  if let publishing = payload["isPublishing"] as? Bool {
+    update.isPublishing = .set(publishing)
+  }
+  if let send = payload["sendSettings"] as? [String: Any] {
+    switch videoSendUpdate(send) {
+    case .success(let settings): update.sendSettings = .set(settings)
+    case .failure(let message): return .failure(message)
+    }
+  }
+  return .success(update)
+}
+
+private func videoSendUpdate(_ payload: [String: Any]) -> Result<VideoSendSettingsUpdate, String> {
+  var update = VideoSendSettingsUpdate()
+  if payload.keys.contains("preferredCodec") {
+    let value = payload["preferredCodec"]
+    if value is NSNull {
+      update.preferredCodec = .fromDefaults
+    } else if let name = value as? String, let codec = VideoSendSettingsCodecName(rawValue: name) {
+      update.preferredCodec = .set(codec)
+    } else {
+      let name = (value as? String) ?? "null"
+      return .failure(wireError(code: "unsupportedCodec", message: "Unknown video codec \(name)"))
+    }
+  }
+  if let allow = payload["allowAdaptiveLayers"] as? Bool {
+    update.allowAdaptiveLayers = .set(allow)
+  }
+  if let start = payload["startBitrate"] as? NSNumber {
+    update.startBitrate = .set(start.uint32Value)
+  }
+  if payload.keys.contains("adaptiveLayerMaxBitrate") {
+    let value = payload["adaptiveLayerMaxBitrate"]
+    if value is NSNull {
+      update.adaptiveLayerMaxBitrate = .fromDefaults
+    } else if let cap = value as? NSNumber {
+      update.adaptiveLayerMaxBitrate = .set(cap.uint32Value)
+    }
+  }
+  return .success(update)
 }
 
 private func devicesJson(_ devices: Devices) -> [String: Any] {

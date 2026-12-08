@@ -38,7 +38,7 @@ This library requires iOS 16.4. Set the app platform to at least 16.4:
 platform :ios, '16.4'
 ```
 
-Do not add `pod 'Daily'` or `pod 'DailySystemBroadcast'` to the app target. This package's podspec depends on both at 0.40.0, and autolinking pulls them in. Run `pod install` after upgrading.
+Do not add `pod 'Daily'` or `pod 'DailySystemBroadcast'` to the app target. This package's podspec depends on both at 0.42.0, and autolinking pulls them in. Run `pod install` after upgrading.
 
 Remove the `ReactNativeDailyJSScreenShareExtension` target and the setup from [rn-screen-share-extension](https://github.com/daily-co/rn-screen-share-extension/). Android screen share is `startScreenShare()` while the app is in the foreground. iOS screen share is one command from the app root, then `pod install`:
 
@@ -212,7 +212,7 @@ These events are gone because the feature is gone: `loading`, `loaded`, `load-at
 | `localAudio()` / `localVideo()` | `inputs().microphone.isEnabled` / `inputs().camera.isEnabled` |
 | `localScreenVideo()` / `localScreenAudio()` | `inputs().screenVideo` and `publishing().screenVideo` |
 | `updateInputSettings` | `setInputsEnabled` or `updateInputs` |
-| `updateSendSettings` / `getSendSettings` | `setIsPublishing` / `publishing()` |
+| `updateSendSettings` / `getSendSettings` | `updatePublishing` / `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings`. `setIsPublishing` is the camera and microphone on/off shorthand. |
 | `updateReceiveSettings` / `getReceiveSettings` | `setSubscriptionState(participantId, {camera: 'unsubscribed'})` |
 | `setSubscribeToTracksAutomatically` | removed. Set each participant with `setSubscriptionState` or `setSubscriptionProfile`. |
 | `startScreenShare` / `stopScreenShare` | same names. `updateScreenShare` is removed. |
@@ -261,7 +261,7 @@ Screen share video uses `videoSource="screenVideo"`. There is no audio view. `ob
 
 ## Removed
 
-These daily-js methods are not on the iOS or Android `CallClient` in SDK 0.40.0, so they are not in this package. Owner actions that Daily exposes on the REST API, such as starting a dial-out, belong on your backend.
+These daily-js methods are not on the iOS or Android `CallClient` in SDK 0.42.0, so they are not in this package. Owner actions that Daily exposes on the REST API, such as starting a dial-out, belong on your backend.
 
 - `startDialOut`, `stopDialOut`, `startDialIn`, `sendDTMF`, `sipCallTransfer`, `sipRefer`
 - `waitingParticipants`, `updateWaitingParticipant`, `updateWaitingParticipants`, `requestAccess`, `accessState`

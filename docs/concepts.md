@@ -115,7 +115,7 @@ flowchart LR
 
 **Inputs** are capture. `inputs().camera.isEnabled` is whether the camera is on. `setInputsEnabled({ microphone: false })` mutes the microphone at the device. `updateInputs` can also switch `facingMode` between `user` and `environment`.
 
-**Publishing** is sending. `setIsPublishing({ camera: false })` stops transmitting the camera while the input can stay on, which is how a local preview works without other people seeing it. Screen share is a publishing change as well as an input change: `publishing().screenVideo.isPublishing` and `inputs().screenVideo.isEnabled` both move when a share starts.
+**Publishing** is sending. `setIsPublishing({ camera: false })` stops transmitting the camera while the input can stay on, which is how a local preview works without other people seeing it. `updatePublishing` sets the codec and bitrate on camera and screen video (`preferredCodec`, `allowAdaptiveLayers`, `startBitrate`, `adaptiveLayerMaxBitrate`). Screen share is a publishing change as well as an input change: `publishing().screenVideo.isPublishing` and `inputs().screenVideo.isEnabled` both move when a share starts.
 
 **Subscriptions** are receiving. By default you receive what the room’s base profile allows. `setSubscriptionState(id, { camera: 'unsubscribed' })` stops that person’s camera without affecting anyone else. `staged` keeps the subscription negotiated so promoting them to `subscribed` is faster than a cold subscribe. Profiles are named bundles of those states; `base` is always present. Details and the large-meeting pattern are in [Subscriptions](subscriptions.md).
 
@@ -162,4 +162,4 @@ Audio has no component. Subscribed microphone and screen-audio tracks play on th
 
 Recording, live streaming, and transcription are thin wrappers over the same SDK methods: you start them, you get a stream id back, and you listen for started, stopped, and error events. App messages are strings. If the string is already JSON, it is sent as that JSON; plain text is sent as a JSON string. See [Messages and cloud](messages-and-cloud.md).
 
-Dial-out, waiting rooms, custom WebRTC tracks, and the rest of the daily-js surface that the 0.40.0 mobile SDKs do not implement are absent here on purpose. The list is [Native API](native-api.md).
+Dial-out, waiting rooms, custom WebRTC tracks, and the rest of the daily-js surface that the 0.42.0 mobile SDKs do not implement are absent here on purpose. The list is [Native API](native-api.md).

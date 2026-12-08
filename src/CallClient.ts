@@ -25,6 +25,8 @@ import type {
   Participants,
   CallConfiguration,
   PublishingSettings,
+  PublishingSettingsUpdate,
+  VideoSendSettings,
   RecordingStartOptions,
   RemoteParticipantUpdate,
   SubscriptionProfiles,
@@ -42,10 +44,17 @@ const emptyInputs = (): InputSettings => ({
   screenVideo: {isEnabled: false},
 });
 
+const emptySendSettings = (): VideoSendSettings => ({
+  allowAdaptiveLayers: true,
+  preferredCodec: 'vp8',
+  startBitrate: 1_000_000,
+  adaptiveLayerMaxBitrate: null,
+});
+
 const emptyPublishing = (): PublishingSettings => ({
-  camera: {isPublishing: false},
+  camera: {isPublishing: false, sendSettings: emptySendSettings()},
   microphone: {isPublishing: false},
-  screenVideo: {isPublishing: false},
+  screenVideo: {isPublishing: false, sendSettings: emptySendSettings()},
 });
 
 const emptyParticipants = (): Participants => ({local: null, all: {}});
@@ -283,6 +292,10 @@ export class CallClient {
 
   setIsPublishing(options: {camera?: boolean; microphone?: boolean}): Promise<void> {
     return this.mutate('setIsPublishing', options);
+  }
+
+  updatePublishing(update: PublishingSettingsUpdate): Promise<void> {
+    return this.mutate('updatePublishing', update);
   }
 
   setCameraTorch(enabled: boolean): Promise<void> {

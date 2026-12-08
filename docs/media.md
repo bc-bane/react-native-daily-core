@@ -75,18 +75,48 @@ Hold on a [system call](system-calls.md) sets both camera and microphone publish
 
 `publishing().screenVideo.isPublishing` becomes true once a screen share is actually sending. Pair it with `local.media.screenVideo.state === 'playable'` if the control should reflect that remote participants can receive it.
 
+`updatePublishing` is the settings object the SDKs use when the codec or the bitrate changes. Omitted keys stay as they are. `publishing().camera.sendSettings` and `publishing().screenVideo.sendSettings` are the values the SDK is using after the next `publishingUpdated`.
+
+```ts
+await call.updatePublishing({
+  camera: {
+    sendSettings: {
+      preferredCodec: 'h265',
+      allowAdaptiveLayers: true,
+      startBitrate: 800_000,
+      adaptiveLayerMaxBitrate: 1_200_000,
+    },
+  },
+});
+```
+
+| Field | Meaning |
+| --- | --- |
+| `preferredCodec` | `vp8`, `vp9`, `h264`, or `h265`. `h265` is the iOS codec, including [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/) when `allowAdaptiveLayers` is true. Android accepts `vp8`, `vp9`, and `h264`, and rejects `h265` with `unsupportedCodec`. `null` clears a codec chosen earlier. |
+| `allowAdaptiveLayers` | Lets the SDK adapt the layers it publishes. |
+| `startBitrate` | Bits per second the encoder starts at, before bandwidth estimation moves it. At least 1000. The SDK default is 1000000. |
+| `adaptiveLayerMaxBitrate` | Cap, in bits per second, on how far adaptive bitrate can ramp. A cap never goes below 200000. `null` removes a cap set earlier. |
+
+`vp9` is used when the SFU offers it. Recordings and RTMP streams do not carry VP9. The encoding ladder and `maxQuality` stay on the SDK defaults.
+
+`setIsPublishing` remains the boolean shorthand for camera and microphone. A system-call hold uses that shorthand, so it pauses sending and leaves the codec and bitrate in place.
+
 ## Initial state on join
 
 `join({ clientSettings: { camera, microphone } })` sets the input state as part of joining. Leaving a key out leaves the SDK default, which also depends on the room and the token (`initialCameraEnabled` and `initialMicrophoneEnabled` on `callConfigFor`).
 
-Set the name first if the lobby collected one:
+`clientSettings.connection.initialReceiveBitrate` is the download bandwidth, in bits per second, that the SFU starts from. The SDK accepts 30000 through 4294967295 and defaults to 1000000. It applies on join and again when the call reconnects. Set the name first if the lobby collected one:
 
 ```ts
 await call.setUserName('Ada');
 await call.join({
   url,
   token,
-  clientSettings: {camera: true, microphone: false},
+  clientSettings: {
+    camera: true,
+    microphone: false,
+    connection: {initialReceiveBitrate: 500_000},
+  },
 });
 ```
 

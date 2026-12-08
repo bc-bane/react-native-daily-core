@@ -37,14 +37,14 @@ function Stage({call}: {call: CallClient}) {
 
 ## Why this stack
 
-Daily ships [iOS and Android SDKs on a shared Rust core](https://www.daily.co/blog/introducing-dailys-native-mobile-libraries/) so call behavior stays aligned across mobile. This library is the React Native binding for that core (`co.daily:client` and the `Daily` CocoaPod, both 0.40.0).
+Daily ships [iOS and Android SDKs on a shared Rust core](https://www.daily.co/blog/introducing-dailys-native-mobile-libraries/) so call behavior stays aligned across mobile. This library is the React Native binding for that core (`co.daily:client` and the `Daily` CocoaPod, both 0.42.0).
 
 - The media path is the native SDK. There is no `MediaStreamTrack` to attach, and audio never crosses the bridge as PCM.
 - SDK updates, including the current libwebrtc build and Android 16 KB page-size alignment, arrive with the native pods.
-- iOS publishing features that exist only in the native SDK, such as [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), are on this path.
+- iOS publishing features that exist only in the native SDK, such as [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), are selected with `updatePublishing` (`preferredCodec: 'h265'` and `allowAdaptiveLayers: true`).
 - Install does not pull in `@daily-co/react-native-webrtc`, a background timer, or a random-bytes polyfill.
 
-[Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the long version of this choice: media path, install, system calls, and a pros/cons chart against the `daily-js` client. Apps moving off that package should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.40.0 mobile SDKs do not expose (dial-out, waiting rooms, custom track injection) are listed in [docs/native-api.md](docs/native-api.md).
+[Compared with `@daily-co/react-native-daily-js`](docs/compared-to-react-native-daily-js.md) is the long version of this choice: media path, install, system calls, and a pros/cons chart against the `daily-js` client. Apps moving off that package should read [MIGRATION.md](MIGRATION.md) before rewriting call sites. Owner-only features that the 0.42.0 mobile SDKs do not expose (dial-out, waiting rooms, custom track injection) are listed in [docs/native-api.md](docs/native-api.md).
 
 ## How a call is put together
 
@@ -194,7 +194,7 @@ Failures reject with `DailyCallError` (`code` and `message`). Listen for `error`
 | [System calls](docs/system-calls.md) | CallKit and Core-Telecom: outgoing, incoming, hold, mute, cold start |
 | [Errors](docs/errors.md) | `DailyCallError` codes |
 | [Reference](docs/reference.md) | Method, getter, event, and prop lookup |
-| [Native API](docs/native-api.md) | What 0.40.0 ships, and what stays on your server |
+| [Native API](docs/native-api.md) | What 0.42.0 ships, and what stays on your server |
 | [Migration](MIGRATION.md) | From `@daily-co/react-native-daily-js` |
 
 ## Requirements
@@ -204,6 +204,6 @@ Failures reject with `DailyCallError` (`code` and `message`). Listen for `error`
 - `react-native-nitro-modules` 0.37.1, installed with this package
 - iOS deployment target >= 16.4
 - Android `minSdkVersion` >= 24, Android Gradle Plugin 8.5.1 or newer, NDK r28 or newer when you compile native code
-- Daily iOS pod 0.40.0 and `co.daily:client` 0.40.0, pulled in by this package
+- Daily iOS pod 0.42.0 and `co.daily:client` 0.42.0, pulled in by this package. The Android SDK is built with Kotlin 2.2.20, so the app’s Kotlin compiler needs to be 2.2 or newer (React Native 0.88’s is 2.2.0).
 
 Do not add `pod 'Daily'` in the app target. Autolinking already depends on it.

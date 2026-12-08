@@ -1,6 +1,6 @@
 # Installation
 
-The package links a Nitro module and the Daily 0.40.0 iOS and Android SDKs. After install, rebuild the native apps. Metro’s fast refresh does not pick up the new pods or the manifest merge.
+The package links a Nitro module and the Daily 0.42.0 iOS and Android SDKs. After install, rebuild the native apps. Metro’s fast refresh does not pick up the new pods or the manifest merge.
 
 ## Requirements
 
@@ -9,6 +9,7 @@ The package links a Nitro module and the Daily 0.40.0 iOS and Android SDKs. Afte
 - React Native >= 0.82, New Architecture only
 - iOS deployment target >= 16.4
 - Android `minSdkVersion` >= 24
+- Kotlin >= 2.2. `co.daily:client` 0.42.0 is built with Kotlin 2.2.20. A 1.9 compiler cannot read that metadata. React Native 0.88 ships Kotlin 2.2.0.
 - Android Gradle Plugin >= 8.5.1 and NDK r28 or newer if you compile native code yourself
 
 `react-native-nitro-modules` 0.37.1 is a dependency. The app does not install it again, and it does not need `expo-modules-core` for this library.

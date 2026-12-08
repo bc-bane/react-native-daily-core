@@ -1,6 +1,6 @@
 # Native API
 
-Pinned SDKs: Daily iOS 0.40.0 and `co.daily:client` 0.40.0. The JavaScript methods are the intersection of those CallClient surfaces, plus the React hooks and the system-call integration in this repository.
+Pinned SDKs: Daily iOS 0.42.0 and `co.daily:client` 0.42.0. The JavaScript methods are the intersection of those CallClient surfaces, plus the React hooks and the system-call integration in this repository.
 
 Guides for the methods that do ship: [Concepts](concepts.md) and [Reference](reference.md). [System calls](system-calls.md) is not part of the upstream iOS, Android, or Flutter CallClient.
 
@@ -8,7 +8,7 @@ Guides for the methods that do ship: [Concepts](concepts.md) and [Reference](ref
 
 - Lifecycle: `join`, `leave`, `release`, `callState`, `callConfigFor`, `setUserName`, `setProxyUrl`, `setIceConfig`
 - Participants: `participants`, `participantCounts`, `activeSpeaker`, join / update / leave events
-- Inputs and publishing: `inputs`, `publishing`, `setInputsEnabled`, `updateInputs` (including camera `facingMode`), `setIsPublishing`, `setCameraTorch`, `setCameraZoom`, `setAudioDevice`, `availableDevices`
+- Inputs and publishing: `inputs`, `publishing`, `setInputsEnabled`, `updateInputs` (including camera `facingMode`), `setIsPublishing`, `updatePublishing` (`preferredCodec`, `allowAdaptiveLayers`, `startBitrate`, `adaptiveLayerMaxBitrate` on camera and screen video; `h265` on iOS), `clientSettings.connection.initialReceiveBitrate` on `join`, `setCameraTorch`, `setCameraZoom`, `setAudioDevice`, `availableDevices`
 - Subscriptions: `subscriptions`, `subscriptionProfiles`, `setSubscriptionState`, `setSubscriptionProfile`
 - Moderation: `updatePermissions`, `updateRemoteParticipants`, `ejectRemoteParticipants`
 - Messages: `sendAppMessage`, `appMessage`, `appMessageFromRestApi`
@@ -21,7 +21,7 @@ Guides for the methods that do ship: [Concepts](concepts.md) and [Reference](ref
 
 ## Not shipped
 
-These were confirmed absent from the 0.40.0 iOS and Android `CallClient` references, so they are absent here. Where Daily offers a REST API for the same job, call it from your server.
+These are absent from the 0.42.0 iOS and Android `CallClient`. Where Daily offers a REST API for the same job, call it from your server.
 
 - Dial-in, dial-out, DTMF, SIP transfer, SIP refer
 - Waiting room and knocking

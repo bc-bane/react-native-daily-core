@@ -51,13 +51,13 @@ The cost of this path is in [What you give up](#what-you-give-up): if your featu
 
 ### The call machine is daily-core
 
-Daily’s mobile SDKs share a Rust core, [daily-core](https://www.daily.co/blog/introducing-dailys-native-mobile-libraries/), so iOS, Android, and Flutter join, subscribe, and recover the same way. This package is a React Native binding to those SDKs (`Daily` 0.40.0 and `co.daily:client` 0.40.0). It does not embed `daily-js`.
+Daily’s mobile SDKs share a Rust core, [daily-core](https://www.daily.co/blog/introducing-dailys-native-mobile-libraries/), so iOS, Android, and Flutter join, subscribe, and recover the same way. This package is a React Native binding to those SDKs (`Daily` 0.42.0 and `co.daily:client` 0.42.0). It does not embed `daily-js`.
 
 That matters when the behavior you care about is decided inside the core rather than inside the JavaScript client:
 
-- Libwebrtc upgrades ship in the native SDK. The 0.40.0 SDKs moved to libwebrtc M153, including the H.265 RTP behavior current browsers expect. A `daily-js` plus `react-native-webrtc` app gets a new WebRTC build only when that JavaScript stack is republished.
+- Libwebrtc upgrades ship in the native SDK. The 0.42.0 SDKs use libwebrtc M153, including the H.265 RTP behavior current browsers expect, and they prefix the SDK’s public WebRTC Objective-C classes (`DailyRTCVideoTrack` instead of `RTCVideoTrack`) so they do not collide with another WebRTC in the same app. A `daily-js` plus `react-native-webrtc` app gets a new WebRTC build only when that JavaScript stack is republished.
 - Android 16 KB page-size alignment is a property of the native SDK binaries. Google Play requires 16 KB alignment for native code on newer devices. Depending on `co.daily:client` takes the build Daily ships for that requirement, instead of a pinned WebRTC fork that has to be realigned on its own schedule.
-- iOS publishing features that exist in the native SDK, including [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), live in this process. This package does not yet expose `preferredCodec` or the adaptive-HEVC encodings mode, so a default `join` uses the SDK’s default publish settings. The media stack underneath is the one that implements those modes. The `daily-js` React Native stack is not that SDK.
+- iOS publishing features that exist in the native SDK, including [Daily Adaptive HEVC](https://www.daily.co/blog/introducing-daily-adaptive-hevc-for-ios-native-video/), are selected with `updatePublishing`. `preferredCodec: 'h265'` and `allowAdaptiveLayers: true` publish that path on iOS. Android accepts `vp8`, `vp9`, and `h264`. `startBitrate`, `adaptiveLayerMaxBitrate`, and `clientSettings.connection.initialReceiveBitrate` are the same fields the Swift, Kotlin, and Flutter clients set. The encoding ladder stays on the SDK default.
 - Fixes that Daily lands in the mobile SDKs (reconnect deadlocks, simulcast layer selection, stats that read zero, per-minute native leaks) arrive by bumping the pod and the Maven artifact. They do not wait for a `daily-js` release and a matching `react-native-webrtc` pin.
 
 Swift, Kotlin, and Flutter docs describe the same objects you import here: `CallClient`, `callState`, `inputs`, `publishing`, `subscriptions`, `VideoView`. A team that already runs Daily on iOS or Android can read those guides and recognize this API. [Concepts](concepts.md) is that model, written for React.
@@ -97,7 +97,7 @@ Inputs and publishing are separate, matching the native SDKs. `setInputsEnabled(
 
 ## What you give up
 
-The native `CallClient` in SDK 0.40.0 is a smaller surface than `daily-js`. This package exposes that surface, plus hooks and system calls. It does not reimplement the missing methods in JavaScript. The full list is [Native API](native-api.md). The ones that most often decide the choice:
+The native `CallClient` in SDK 0.42.0 is a smaller surface than `daily-js`. This package exposes that surface, plus hooks and system calls. It does not reimplement the missing methods in JavaScript. The full list is [Native API](native-api.md). The ones that most often decide the choice:
 
 | You need this | Where it lives |
 | --- | --- |
@@ -128,7 +128,7 @@ Rows are the decision, not a score. “Pro” means an advantage of choosing tha
 | JS thread | Pro: the bridge is a control channel. Rendering a participant list does not touch frames or samples. | Con: the call machine and track lifecycle run in JavaScript, next to your UI. |
 | Dependencies | Pro: Nitro plus the Daily SDK. No WebRTC npm package, background timer, or random polyfill. No WebRTC globals installed by the import. | Con: exact pin of `@daily-co/react-native-webrtc`, plus timer, randomness, and often storage and encoding polyfills. Pro: those packages are how the JS client gets a browser-like environment. |
 | WebRTC upgrades | Pro: libwebrtc, H.265 interop, and Android 16 KB alignment arrive with the native SDK version this package depends on. | Con: upgrades wait on `daily-js` and the WebRTC fork. Pro: the fork is chosen to match `daily-js`, so the pair is tested together. |
-| iOS video codecs | Pro: the process is the native SDK, which implements Adaptive HEVC and H.265 as a preferred codec. Con: this package does not yet expose the publishing-codec API, so defaults apply until that is wrapped. | Con: Adaptive HEVC is not part of the `daily-js` React Native stack. |
+| iOS video codecs | Pro: `updatePublishing` sets `preferredCodec` to `h265` with `allowAdaptiveLayers` for Adaptive HEVC, matching the iOS SDK. Android codecs are `vp8`, `vp9`, and `h264`. | Con: Adaptive HEVC is not part of the `daily-js` React Native stack. |
 | Screen share | Pro: `startScreenShare()` uses Daily’s broadcast extension and the Android media-projection service shipped here. | Pro: documented Daily path via `rn-screen-share-extension` and the WebRTC config plugin. Con: a second extension and plugin, tied to the WebRTC stack. Both still need a user consent step. ReplayKit is an OS requirement. |
 | Background calls | Pro: the SDK audio session plus the iOS `audio` background mode and the Android ongoing-call foreground service. | Pro: battle-tested with `react-native-background-timer` keeping the JS client alive. Con: a muted call and a suspended JS runtime are a failure mode you have to design for. |
 | System phone UI | Pro: optional CallKit, PushKit, and Android Core-Telecom. Incoming room URL joins before React mounts. Lock-screen mute and hold drive the same inputs and publishing the UI reads. | Con: no CallKit or Telecom integration. Incoming UI is yours. |
@@ -164,5 +164,5 @@ The two packages should not be imported together. They pull different WebRTC sta
 
 - [Concepts](concepts.md) for the call model this package actually implements.
 - [System calls](system-calls.md) for the phone-call integration the other library does not have.
-- [Native API](native-api.md) for the methods that stop at the 0.40.0 SDK boundary.
+- [Native API](native-api.md) for the methods that stop at the 0.42.0 SDK boundary.
 - [MIGRATION.md](../MIGRATION.md) for the method, event, and install map if you are rewriting an existing `@daily-co/react-native-daily-js` app.
